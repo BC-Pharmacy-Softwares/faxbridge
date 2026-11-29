@@ -38,6 +38,13 @@ class Config:
     outgoing_fax_folder: str = r"D:\WinRX\pdf\FAXES\Outgoing Fax"
     auto_monitor_outgoing: bool = True
 
+    # Brother device (EWS web interface)
+    brother_ip: str = ""
+    brother_admin_pwd: str = ""
+    fax_resolution: str = "standard"   # standard | fine | superfine
+    real_time_tx: bool = False
+    auto_redial: bool = True
+
 
     @classmethod
     def load(cls) -> "Config":

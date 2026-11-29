@@ -222,8 +222,9 @@ class WinRxMonitor:
             if not files_to_print:
                 raise ValueError("No document to send")
 
+            res = getattr(self.config, "fax_resolution", "standard")
             for f in files_to_print:
-                winfax.send(f, job.fax_num, self.config.printer_name)
+                winfax.send(f, job.fax_num, self.config.printer_name, resolution=res)
 
         else:  # brother
             from outbound import brother
@@ -251,6 +252,7 @@ class WinRxMonitor:
             if not files_to_print:
                 raise ValueError("No document to send")
 
+            res = getattr(self.config, "fax_resolution", "standard")
             for f in files_to_print:
-                brother.print_file(f, self.config.printer_name)
+                brother.print_file(f, self.config.printer_name, resolution=res)
             brother.fill_dialog(job.fax_num)

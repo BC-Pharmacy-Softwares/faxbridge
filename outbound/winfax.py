@@ -22,7 +22,7 @@ try:
 except ImportError:
     IS_WINDOWS = False
 
-from outbound.brother import print_file, list_printers  # reuse GDI renderer
+from outbound.brother import print_file, list_printers, _RESOLUTION_DPI  # reuse GDI renderer
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ DEFAULT_TIMEOUT = 25
 
 # ── Public API ───────────────────────────────────────────────────────────────
 
-def send(file_path: str, fax_number: str, printer_name: str) -> None:
+def send(file_path: str, fax_number: str, printer_name: str, resolution: str = "standard") -> None:
     """Print file to the Windows fax printer and auto-fill the send dialog.
 
     For Windows Fax & Scan (virtual "Fax" printer), the system shows a
@@ -42,8 +42,8 @@ def send(file_path: str, fax_number: str, printer_name: str) -> None:
     if not IS_WINDOWS:
         raise RuntimeError("Windows Fax & Scan requires Windows (pywin32)")
 
-    logger.info("WinFax: spooling %s → printer '%s'", Path(file_path).name, printer_name)
-    print_file(file_path, printer_name)
+    logger.info("WinFax: spooling %s → printer '%s' (%s)", Path(file_path).name, printer_name, resolution)
+    print_file(file_path, printer_name, resolution=resolution)
 
     # Try to fill the Windows Fax "New Fax" dialog if it appears.
     hwnd = _wait_for_window(WFS_DIALOG_TITLE, timeout=DEFAULT_TIMEOUT)

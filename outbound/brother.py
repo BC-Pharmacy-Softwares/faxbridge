@@ -41,7 +41,14 @@ def list_printers() -> list[str]:
         return []
 
 
-def print_file(file_path: str, printer_name: str) -> None:
+_RESOLUTION_DPI = {
+    "standard": 200,
+    "fine": 300,
+    "superfine": 400,
+}
+
+
+def print_file(file_path: str, printer_name: str, resolution: str = "standard") -> None:
     """Render a document and send it to the named printer via GDI.
 
     Uses PyMuPDF to rasterise PDF pages and PIL.ImageWin.Dib to draw them
@@ -63,7 +70,8 @@ def print_file(file_path: str, printer_name: str) -> None:
             "Update the Printer Name in Settings → Outbound."
         )
 
-    images = _render_pages(file_path)
+    dpi = _RESOLUTION_DPI.get(resolution, 200)
+    images = _render_pages(file_path, dpi=dpi)
     if not images:
         raise ValueError(f"No pages rendered from: {file_path}")
 
@@ -73,14 +81,13 @@ def print_file(file_path: str, printer_name: str) -> None:
 
 # ── Rendering ────────────────────────────────────────────────────────────────
 
-def _render_pages(file_path: str):
-    """Return a list of PIL RGB Images, one per page, at ~200 DPI."""
+def _render_pages(file_path: str, dpi: int = 200):
+    """Return a list of PIL RGB Images, one per page, at the requested DPI."""
     from PIL import Image
 
     suffix = Path(file_path).suffix.lower()
 
     if suffix in ('.tif', '.tiff'):
-        # Pillow handles multi-page TIF natively
         img = Image.open(file_path)
         pages = []
         for i in range(getattr(img, 'n_frames', 1)):
@@ -88,7 +95,6 @@ def _render_pages(file_path: str):
             pages.append(img.copy().convert('RGB'))
         return pages
 
-    # PDF (and anything else): render via PyMuPDF
     try:
         import fitz
     except ImportError:
@@ -98,7 +104,8 @@ def _render_pages(file_path: str):
         )
 
     doc = fitz.open(file_path)
-    mat = fitz.Matrix(200 / 72.0, 200 / 72.0)  # 200 DPI
+    scale = dpi / 72.0
+    mat = fitz.Matrix(scale, scale)
     pages = []
     import io
     for page in doc:
