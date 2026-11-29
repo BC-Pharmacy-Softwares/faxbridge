@@ -145,7 +145,12 @@ def _gdi_print(printer_name: str, images, job_name: str) -> None:
 
 
 def fill_dialog(fax_number: str, timeout: int = DEFAULT_TIMEOUT) -> bool:
-    """Wait for the Brother PC-FAX dialog, fill the fax number, then click Start.
+    """Wait for the Brother PC-FAX dialog, fill the fax number, then send.
+
+    Brother PC-FAX flow:
+      1. Type fax number in the input field (top-left of dialog)
+      2. Click "Add Send Address" to register the recipient
+      3. Click "Start" to send
 
     Returns True on success. Raises TimeoutError if the dialog does not appear.
     """
@@ -157,15 +162,22 @@ def fill_dialog(fax_number: str, timeout: int = DEFAULT_TIMEOUT) -> bool:
             f"'{DIALOG_TITLE}' dialog did not appear within {timeout} seconds"
         )
 
-    time.sleep(0.5)
+    time.sleep(0.6)
     try:
         win32gui.SetForegroundWindow(hwnd)
     except Exception:
         pass
-    time.sleep(0.3)
+    time.sleep(0.4)
 
-    _fill_fax_number(hwnd, fax_number)
-    time.sleep(0.3)
+    # Step 1: type the fax number into the input field
+    _type_fax_number(hwnd, fax_number)
+    time.sleep(0.4)
+
+    # Step 2: click "Add Send Address" to register the recipient
+    _click_add_send_address(hwnd)
+    time.sleep(0.5)
+
+    # Step 3: click Start
     _click_start(hwnd)
 
     logger.info("Fax dialog filled: → %s", fax_number)
@@ -189,35 +201,73 @@ def _wait_for_window(title: str, timeout: int) -> Optional[int]:
     return None
 
 
-def _fill_fax_number(parent_hwnd: int, fax_number: str) -> None:
-    # Try the standard Edit control first
-    edit = win32gui.FindWindowEx(parent_hwnd, 0, "Edit", None)
-    if edit:
-        win32gui.SendMessage(edit, win32con.WM_SETTEXT, 0, fax_number)
-        logger.debug("Set fax number via WM_SETTEXT on Edit control")
-        return
+def _type_fax_number(parent_hwnd: int, fax_number: str) -> None:
+    """Click the fax-number input field and type the number digit by digit.
 
-    # Fallback: click on the input area (approx. 28% from left, 44% from top)
-    # then Ctrl+A and type the number character by character
+    Brother PC-FAX uses a custom control (not a standard Edit), so we click
+    the field by position then use keybd_event to send keystrokes.
+    The input field sits at roughly 20% from left, 36% from top of the dialog.
+    """
     rect = win32gui.GetWindowRect(parent_hwnd)
     dlg_w = rect[2] - rect[0]
     dlg_h = rect[3] - rect[1]
-    x = rect[0] + int(dlg_w * 0.28)
-    y = rect[1] + int(dlg_h * 0.44)
+
+    # Click the number input field
+    x = rect[0] + int(dlg_w * 0.22)
+    y = rect[1] + int(dlg_h * 0.36)
     _mouse_click(x, y)
-    time.sleep(0.15)
+    time.sleep(0.2)
+
+    # Clear any existing content
     _send_ctrl_a()
-    time.sleep(0.1)
-    for ch in fax_number:
-        if ch.isdigit():
-            _send_vk(ord(ch))
-        elif ch in "()-+. ":
-            pass  # Brother accepts digits only; skip separators
-    logger.debug("Set fax number via keyboard fallback")
+    time.sleep(0.05)
+    win32api.keybd_event(0x2E, 0, 0, 0)       # Delete
+    win32api.keybd_event(0x2E, 0, 0x0002, 0)
+    time.sleep(0.05)
+
+    # Type each digit
+    digits = [ch for ch in fax_number if ch.isdigit()]
+    for ch in digits:
+        _send_vk(ord(ch))
+
+    logger.debug("Typed fax number %s into input field", fax_number)
+
+
+def _click_add_send_address(parent_hwnd: int) -> None:
+    """Click the 'Add Send Address' button to register the typed fax number."""
+    # Look for a button with matching text
+    buttons: list[int] = []
+
+    def _enum(hwnd, _):
+        cls = win32gui.GetClassName(hwnd)
+        if cls.lower() in ("button", "static", "bosa_sdm_msword"):
+            txt = win32gui.GetWindowText(hwnd).strip().lower()
+            if "add send" in txt or "add address" in txt:
+                buttons.append(hwnd)
+
+    try:
+        win32gui.EnumChildWindows(parent_hwnd, _enum, None)
+    except Exception:
+        pass
+
+    if buttons:
+        win32gui.SendMessage(buttons[0], win32con.BM_CLICK, 0, 0)
+        logger.debug("Clicked 'Add Send Address' via BM_CLICK")
+        return
+
+    # Fallback: coordinate-based click
+    # 'Add Send Address' button is at ~18% x, ~52% y of dialog
+    rect = win32gui.GetWindowRect(parent_hwnd)
+    dlg_w = rect[2] - rect[0]
+    dlg_h = rect[3] - rect[1]
+    x = rect[0] + int(dlg_w * 0.18)
+    y = rect[1] + int(dlg_h * 0.52)
+    _mouse_click(x, y)
+    logger.debug("Clicked 'Add Send Address' via coordinate fallback (%d, %d)", x, y)
 
 
 def _click_start(parent_hwnd: int) -> None:
-    # Enumerate child windows looking for a 'Start' button
+    """Click the green Start button."""
     buttons: list[int] = []
 
     def _enum(hwnd, _):
@@ -227,14 +277,17 @@ def _click_start(parent_hwnd: int) -> None:
             if txt.strip().lower() == "start":
                 buttons.append(hwnd)
 
-    win32gui.EnumChildWindows(parent_hwnd, _enum, None)
+    try:
+        win32gui.EnumChildWindows(parent_hwnd, _enum, None)
+    except Exception:
+        pass
 
     if buttons:
         win32gui.SendMessage(buttons[0], win32con.BM_CLICK, 0, 0)
         logger.debug("Clicked Start via BM_CLICK")
         return
 
-    # Fallback: click by position (Start is at ~87% x, ~87% y of dialog rect)
+    # Fallback: Start button is at ~87% x, ~87% y of dialog
     rect = win32gui.GetWindowRect(parent_hwnd)
     dlg_w = rect[2] - rect[0]
     dlg_h = rect[3] - rect[1]
