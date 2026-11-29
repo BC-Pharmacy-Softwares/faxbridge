@@ -32,6 +32,18 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      # ── Stamp version.py with the git tag ────────────────────────────────────
+      - name: Stamp version
+        shell: python
+        run: |
+          import re, os
+          tag = os.environ.get("GITHUB_REF_NAME", "").lstrip("v") or "0.0.0"
+          path = "version.py"
+          text = open(path).read()
+          text = re.sub(r'__version__\s*=\s*"[^"]+"', f'__version__ = "{tag}"', text)
+          open(path, "w").write(text)
+          print(f"Stamped version: {tag}")
+
       # ── Ensure ICO exists (convert from PNG if needed) ───────────────────────
       - name: Ensure icon.ico exists
         shell: python
