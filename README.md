@@ -8,7 +8,7 @@ FaxBridge is a Windows desktop application that connects your FaxTalk receive fo
 
 ## Download
 
-**[⬇ Download latest FaxBridge.exe →](https://github.com/pharmaid/faxbridge/releases/latest)**
+**[⬇ Download latest FaxBridge.exe →](https://github.com/BC-Pharmacy-Softwares/faxbridge/releases/latest)**
 
 > Windows 10 / 11 — no Python installation required
 
@@ -63,7 +63,7 @@ Change **Send Method** in Settings → Outbound to `srfax` to enable cloud sendi
 Requirements: Python 3.11+, Windows (for the Brother / win32 modules)
 
 ```bash
-git clone https://github.com/pharmaid/faxbridge.git
+git clone https://github.com/BC-Pharmacy-Softwares/faxbridge.git
 cd faxbridge
 pip install -r requirements.txt
 python main.py          # run directly
