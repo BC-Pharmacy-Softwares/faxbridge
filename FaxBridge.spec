@@ -38,6 +38,9 @@ a = Analysis(
         "PIL",
         "PIL.Image",
         "PIL.ImageDraw",
+        "PIL.ImageWin",
+        # PDF rendering
+        "fitz",
         # app modules
         "version",
         "updater",

@@ -1,11 +1,16 @@
 """Brother PC-FAX v.3.2 printer automation for Windows.
 
 Flow:
-  1. print_file()   – sends the PDF/TIF to the Brother printer via ShellExecute
+  1. print_file()   – renders the PDF/TIF via GDI and sends to the Brother printer
   2. fill_dialog()  – waits for the Brother PC-FAX dialog, fills the fax number, clicks Start
+
+ShellExecute "print" is NOT used because it fails with SE_ERR_NOASSOC (31) on
+machines where no PDF viewer is registered for the print verb. Instead we render
+pages with PyMuPDF and draw them to the printer DC via PIL.ImageWin.Dib.
 """
 import logging
 import time
+from pathlib import Path
 from typing import Optional
 
 try:
@@ -37,45 +42,99 @@ def list_printers() -> list[str]:
 
 
 def print_file(file_path: str, printer_name: str) -> None:
-    """Print a file to the named printer (Windows only).
+    """Render a document and send it to the named printer via GDI.
 
-    Sets the named printer as the Windows default temporarily so ShellExecute
-    reliably routes to it regardless of file type.
+    Uses PyMuPDF to rasterise PDF pages and PIL.ImageWin.Dib to draw them
+    directly to a printer DC.  This avoids ShellExecute, which requires a
+    registered PDF viewer and fails with error 31 when none is installed.
     """
     _require_windows()
-    import win32print
-    from pathlib import Path
 
-    if not Path(file_path).exists():
+    p = Path(file_path)
+    if not p.exists():
         raise FileNotFoundError(f"File not found: {file_path}")
 
-    # Validate printer name
     available = list_printers()
     if available and printer_name not in available:
-        names = ", ".join(f'"{p}"' for p in available[:6])
+        names = ", ".join(f'"{n}"' for n in available[:6])
         raise RuntimeError(
             f"Printer '{printer_name}' not found.\n"
             f"Available printers: {names}\n\n"
-            f"Update the Printer Name in Settings → Outbound."
+            "Update the Printer Name in Settings → Outbound."
         )
 
-    # Temporarily set as default so ShellExecute routes to it
-    try:
-        old_default = win32print.GetDefaultPrinter()
-    except Exception:
-        old_default = None
+    images = _render_pages(file_path)
+    if not images:
+        raise ValueError(f"No pages rendered from: {file_path}")
 
+    _gdi_print(printer_name, images, p.name)
+    logger.info("Sent %d page(s) from %s to '%s'", len(images), p.name, printer_name)
+
+
+# ── Rendering ────────────────────────────────────────────────────────────────
+
+def _render_pages(file_path: str):
+    """Return a list of PIL RGB Images, one per page, at ~200 DPI."""
+    from PIL import Image
+
+    suffix = Path(file_path).suffix.lower()
+
+    if suffix in ('.tif', '.tiff'):
+        # Pillow handles multi-page TIF natively
+        img = Image.open(file_path)
+        pages = []
+        for i in range(getattr(img, 'n_frames', 1)):
+            img.seek(i)
+            pages.append(img.copy().convert('RGB'))
+        return pages
+
+    # PDF (and anything else): render via PyMuPDF
     try:
-        win32print.SetDefaultPrinter(printer_name)
-        win32api.ShellExecute(0, "print", file_path, None, ".", 0)
-        logger.info("Sent %s to printer '%s'", file_path, printer_name)
-        time.sleep(1.5)  # give the spooler a moment before restoring default
+        import fitz
+    except ImportError:
+        raise RuntimeError(
+            "PyMuPDF is required to print PDF files via Brother PC-FAX.\n"
+            "Install it with:  pip install PyMuPDF"
+        )
+
+    doc = fitz.open(file_path)
+    mat = fitz.Matrix(200 / 72.0, 200 / 72.0)  # 200 DPI
+    pages = []
+    import io
+    for page in doc:
+        pix = page.get_pixmap(matrix=mat, colorspace=fitz.csGRAY)
+        img = Image.open(io.BytesIO(pix.tobytes("png")))
+        pages.append(img.convert('RGB'))
+    doc.close()
+    return pages
+
+
+# ── GDI printing ─────────────────────────────────────────────────────────────
+
+def _gdi_print(printer_name: str, images, job_name: str) -> None:
+    """Draw PIL Images to a printer DC using PIL.ImageWin.Dib."""
+    from PIL import Image, ImageWin
+    import win32ui
+    import win32con
+
+    hDC = win32ui.CreateDC()
+    hDC.CreatePrinterDC(printer_name)
+
+    pw = hDC.GetDeviceCaps(win32con.HORZRES)
+    ph = hDC.GetDeviceCaps(win32con.VERTRES)
+    hdc_handle = hDC.GetHandleOutput()
+
+    hDC.StartDoc(job_name)
+    try:
+        for img in images:
+            resized = img.convert('RGB').resize((pw, ph), Image.LANCZOS)
+            dib = ImageWin.Dib(resized)
+            hDC.StartPage()
+            dib.draw(hdc_handle, (0, 0, pw, ph))
+            hDC.EndPage()
     finally:
-        if old_default:
-            try:
-                win32print.SetDefaultPrinter(old_default)
-            except Exception:
-                pass
+        hDC.EndDoc()
+        hDC.DeleteDC()
 
 
 def fill_dialog(fax_number: str, timeout: int = DEFAULT_TIMEOUT) -> bool:
