@@ -24,11 +24,58 @@ DEFAULT_TIMEOUT = 20  # seconds to wait for the dialog
 
 # ── Public API ──────────────────────────────────────────────────────────────
 
+def list_printers() -> list[str]:
+    """Return names of all installed Windows printers."""
+    if not IS_WINDOWS:
+        return []
+    try:
+        import win32print
+        return [p[2] for p in win32print.EnumPrinters(
+            win32print.PRINTER_ENUM_LOCAL | win32print.PRINTER_ENUM_CONNECTIONS)]
+    except Exception:
+        return []
+
+
 def print_file(file_path: str, printer_name: str) -> None:
-    """Print a file to the named printer using ShellExecute (Windows only)."""
+    """Print a file to the named printer (Windows only).
+
+    Sets the named printer as the Windows default temporarily so ShellExecute
+    reliably routes to it regardless of file type.
+    """
     _require_windows()
-    win32api.ShellExecute(0, "print", file_path, f'/d:"{printer_name}"', ".", 0)
-    logger.info("Sent %s to printer '%s'", file_path, printer_name)
+    import win32print
+    from pathlib import Path
+
+    if not Path(file_path).exists():
+        raise FileNotFoundError(f"File not found: {file_path}")
+
+    # Validate printer name
+    available = list_printers()
+    if available and printer_name not in available:
+        names = ", ".join(f'"{p}"' for p in available[:6])
+        raise RuntimeError(
+            f"Printer '{printer_name}' not found.\n"
+            f"Available printers: {names}\n\n"
+            f"Update the Printer Name in Settings → Outbound."
+        )
+
+    # Temporarily set as default so ShellExecute routes to it
+    try:
+        old_default = win32print.GetDefaultPrinter()
+    except Exception:
+        old_default = None
+
+    try:
+        win32print.SetDefaultPrinter(printer_name)
+        win32api.ShellExecute(0, "print", file_path, None, ".", 0)
+        logger.info("Sent %s to printer '%s'", file_path, printer_name)
+        time.sleep(1.5)  # give the spooler a moment before restoring default
+    finally:
+        if old_default:
+            try:
+                win32print.SetDefaultPrinter(old_default)
+            except Exception:
+                pass
 
 
 def fill_dialog(fax_number: str, timeout: int = DEFAULT_TIMEOUT) -> bool:

@@ -29,6 +29,7 @@ a = Analysis(
         "win32gui",
         "win32con",
         "win32print",
+        "win32process",
         "pywintypes",
         # database
         "pyodbc",

@@ -72,8 +72,16 @@ class SettingsTab(ctk.CTkScrollableFrame):
         )
         method_menu.grid(row=0, column=1, padx=(0, 10), pady=7, sticky="w")
 
-        self._field(f, "Printer Name (Brother)", "printer_name",
-                    "Brother PC-FAX v.3.2", row=1)
+        # Printer name row with Pick button
+        ctk.CTkLabel(f, text="Printer Name (Brother)", width=170, anchor="w").grid(
+            row=1, column=0, padx=(10, 4), pady=7, sticky="w")
+        self._vars["printer_name"] = ctk.StringVar(
+            value=getattr(self.config, "printer_name", "Brother PC-FAX v.3.2"))
+        ctk.CTkEntry(f, textvariable=self._vars["printer_name"]).grid(
+            row=1, column=1, padx=(0, 6), pady=7, sticky="ew")
+        ctk.CTkButton(f, text="Pick…", width=70,
+                      command=self._pick_printer).grid(
+            row=1, column=2, padx=(0, 10), pady=7)
 
         # SRFax credentials
         ctk.CTkLabel(f, text="── SRFax credentials ──", width=170,
@@ -165,6 +173,40 @@ class SettingsTab(ctk.CTkScrollableFrame):
         if self._save_cb:
             self._save_cb()
         messagebox.showinfo("Saved", "Settings saved successfully.")
+
+    def _pick_printer(self) -> None:
+        try:
+            from outbound.brother import list_printers
+            printers = list_printers()
+        except Exception:
+            printers = []
+
+        if not printers:
+            messagebox.showinfo("No Printers", "No printers found on this system.")
+            return
+
+        dlg = ctk.CTkToplevel(self)
+        dlg.title("Select Printer")
+        dlg.geometry("420x380")
+        dlg.grab_set()
+
+        ctk.CTkLabel(dlg, text="Choose a printer:", anchor="w").pack(
+            padx=16, pady=(16, 8), anchor="w")
+
+        frame = ctk.CTkScrollableFrame(dlg)
+        frame.pack(fill="both", expand=True, padx=16, pady=(0, 12))
+
+        def _select(name: str) -> None:
+            self._vars["printer_name"].set(name)
+            dlg.destroy()
+
+        for p in printers:
+            ctk.CTkButton(
+                frame, text=p, anchor="w", fg_color="transparent",
+                border_width=1, hover_color=("gray85", "gray25"),
+                text_color=("gray10", "gray90"),
+                command=lambda n=p: _select(n),
+            ).pack(fill="x", pady=3)
 
     def _test_db(self) -> None:
         # Grab current values without saving
