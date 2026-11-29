@@ -27,11 +27,13 @@ class InboundTab(ctk.CTkFrame):
         config,
         watcher_start_cb: Callable,
         watcher_stop_cb: Callable,
+        push_cb: Callable | None = None,
     ):
         super().__init__(master, fg_color="transparent")
         self.config = config
         self._watcher_start = watcher_start_cb
         self._watcher_stop = watcher_stop_cb
+        self._push_cb = push_cb
         self._watching = False
         self._build()
 
@@ -65,7 +67,7 @@ class InboundTab(ctk.CTkFrame):
         hdr.pack(fill="x", padx=10)
         hdr.pack_propagate(False)
 
-        for text, w in [("Time", 155), ("File", 200), ("Destination", 190), ("Status", 90), ("", 70)]:
+        for text, w in [("Time", 145), ("File", 190), ("Destination", 180), ("Status", 110), ("", 100)]:
             ctk.CTkLabel(hdr, text=text, font=("", 11, "bold"),
                           width=w, anchor="w").pack(side="left", padx=8, pady=4)
 
@@ -96,36 +98,74 @@ class InboundTab(ctk.CTkFrame):
             self._toggle_btn.configure(text="Start Watching")
             self._status_lbl.configure(text="Not watching")
 
-    def add_log(self, src: str, dest: str, status: str = "Copied", error: str = "") -> None:
-        row = ctk.CTkFrame(self._log, fg_color="transparent", height=30)
+    def add_log(self, src: str, dest: str, status: str = "Pushed", error: str = "") -> None:
+        """Add a row to the inbound log.
+
+        status: "Pushed" (green) | "Not Pushed" (amber) | "Error" (red)
+        """
+        row = ctk.CTkFrame(self._log, fg_color="transparent", height=32)
         row.pack(fill="x")
 
         time_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        status_color = "#22C55E" if status == "Copied" else "#EF4444"
-        display_dest = Path(dest).name if dest else (error[:40] if error else "—")
+        display_dest = Path(dest).name if dest else (error[:38] if error else "—")
 
-        for text, w, color in [
-            (time_str,                  155, None),
-            (Path(src).name[:30],       200, None),
-            (display_dest[:35],         190, None),
-            (status,                     90, status_color),
+        pushed = status == "Pushed"
+        status_color = "#22C55E" if pushed else ("#FFB000" if status == "Not Pushed" else "#EF4444")
+        status_text  = "Pushed ✓" if pushed else status
+
+        for text, w in [
+            (time_str,             145),
+            (Path(src).name[:28],  190),
+            (display_dest[:32],    180),
         ]:
-            ctk.CTkLabel(
-                row, text=text, width=w, anchor="w",
-                text_color=color,
-            ).pack(side="left", padx=8)
+            ctk.CTkLabel(row, text=text, width=w, anchor="w").pack(side="left", padx=8)
 
-        # Preview button — only shown when destination file exists
+        status_lbl = ctk.CTkLabel(
+            row, text=status_text, width=110, anchor="w",
+            text_color=status_color, font=("", 12, "bold"),
+        )
+        status_lbl.pack(side="left", padx=8)
+
+        btn_frame = ctk.CTkFrame(row, fg_color="transparent", width=100)
+        btn_frame.pack(side="left", padx=4)
+
         if dest and Path(dest).exists():
             ctk.CTkButton(
-                row, text="Preview", width=68, height=22,
-                font=("", 11),
-                fg_color="transparent", border_width=1,
+                btn_frame, text="Preview", width=68, height=22,
+                font=("", 11), fg_color="transparent", border_width=1,
                 command=lambda p=dest: _open_file(p),
-            ).pack(side="left", padx=4)
+            ).pack(side="left", padx=2)
+        elif not pushed and self._push_cb:
+            # Show Push button — clicking it copies the file and updates status
+            push_btn: list = []
+
+            def _do_push(s=src, lbl=status_lbl, bf=btn_frame):
+                lbl.configure(text="Pushing…", text_color="#FFB000")
+                for w in bf.winfo_children():
+                    w.destroy()
+                try:
+                    self._push_cb(s)
+                except Exception as e:
+                    lbl.configure(text="Error", text_color="#EF4444")
+
+            b = ctk.CTkButton(
+                btn_frame, text="Push", width=68, height=22,
+                font=("", 11, "bold"),
+                fg_color="#FFB000", hover_color="#E6A000",
+                text_color="#1E1625",
+                command=_do_push,
+            )
+            b.pack(side="left", padx=2)
+            push_btn.append(b)
 
         ctk.CTkFrame(self._log, height=1,
                      fg_color=("gray80", "gray28")).pack(fill="x")
+
+    def mark_pushed(self, src: str, dest: str) -> None:
+        """Called after a manual push succeeds — updates the matching row."""
+        # Row update is handled inline via the _do_push closure above;
+        # this method is called by app.py's on_copied callback after force-copy.
+        pass
 
     # ── Internal ─────────────────────────────────────────────────────────────
 

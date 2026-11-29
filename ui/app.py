@@ -43,6 +43,7 @@ class FaxBridgeApp(ctk.CTk):
         self.minsize(820, 580)
 
         self._watcher: FaxWatcher | None = None
+        self._copier: FaxCopier | None = None
         self._winrx_monitor: WinRxMonitor | None = None
         self._sender = self._make_sender()
 
@@ -161,6 +162,7 @@ class FaxBridgeApp(ctk.CTk):
             self.config,
             watcher_start_cb=self._start_watching,
             watcher_stop_cb=self._stop_watching,
+            push_cb=self._manual_push,
         )
         self.inbound_tab.pack(fill="both", expand=True)
 
@@ -189,15 +191,36 @@ class FaxBridgeApp(ctk.CTk):
     # ── Watcher control ──────────────────────────────────────────────────────
 
     def _make_copier(self) -> FaxCopier:
-        return FaxCopier(
+        copier = FaxCopier(
             winrx_fax_folder=self.config.winrx_fax_folder,
             data_dir=DATA_DIR,
             on_copied=lambda src, dest: self.after(
-                0, self.inbound_tab.add_log, src, dest, "Copied"),
+                0, self.inbound_tab.add_log, src, dest, "Pushed"),
             on_error=lambda src, err: self.after(
-                0, self.inbound_tab.add_log, src, "", "Error", err),
+                0, self.inbound_tab.add_log, src, "", "Not Pushed", err),
             save_format=getattr(self.config, "save_format", "original"),
         )
+        self._copier = copier
+        return copier
+
+    def _manual_push(self, src: str) -> None:
+        """Push a specific inbound file to WinRx on demand (called from Push button)."""
+        import threading
+        from pathlib import Path as _Path
+
+        def _run():
+            if not self._copier:
+                # Build a one-shot copier using current config
+                copier = FaxCopier(
+                    winrx_fax_folder=self.config.winrx_fax_folder,
+                    data_dir=DATA_DIR,
+                    save_format=getattr(self.config, "save_format", "original"),
+                )
+            else:
+                copier = self._copier
+            copier.copy(_Path(src), force=True)
+
+        threading.Thread(target=_run, daemon=True).start()
 
     def _start_watching(self) -> None:
         from tkinter import messagebox
