@@ -49,6 +49,17 @@ class FaxWatcher:
         self._observer.schedule(handler, self.receive_folder, recursive=False)
         self._observer.start()
         logger.info("Watching: %s", self.receive_folder)
+        self._scan_existing()
+
+    def _scan_existing(self) -> None:
+        """Process any fax files already present in the folder at startup."""
+        folder = Path(self.receive_folder)
+        if not folder.exists():
+            return
+        for path in sorted(folder.iterdir()):
+            if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS:
+                logger.info("Found existing fax on startup: %s", path.name)
+                self.copier.copy(path)
 
     def stop(self) -> None:
         if self._observer:
