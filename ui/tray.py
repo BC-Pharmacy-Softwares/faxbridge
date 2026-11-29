@@ -12,16 +12,33 @@ logger = logging.getLogger(__name__)
 
 
 def _make_icon() -> "Image.Image":
-    """Generate a simple blue fax icon (64×64)."""
-    img = Image.new("RGB", (64, 64), "#1E3A5F")
+    """Load PharmAid brand icon, fall back to generated icon."""
+    from pathlib import Path
+    import sys
+
+    # Look for icon.png beside the executable or in assets/
+    candidates = [
+        Path(sys.executable).parent / "assets" / "icon.png",
+        Path(__file__).parent.parent / "assets" / "icon.png",
+    ]
+    for p in candidates:
+        if p.exists():
+            try:
+                return Image.open(p).convert("RGBA").resize((64, 64), Image.LANCZOS)
+            except Exception:
+                pass
+
+    # Fallback: draw a minimal PharmAid-branded icon
+    img = Image.new("RGBA", (64, 64), (30, 22, 37))
     d = ImageDraw.Draw(img)
-    # White rectangle representing a fax page
-    d.rectangle([14, 10, 50, 54], fill="white")
-    # Blue horizontal lines (text simulation)
-    for y in [20, 26, 32, 38]:
-        d.rectangle([20, y, 44, y + 2], fill="#2563EB")
-    # Small "F" icon in bottom-right corner
-    d.rectangle([38, 44, 50, 54], fill="#2563EB")
+    # Gold "R" approximated as shapes
+    d.rectangle([14, 10, 22, 54], fill=(255, 176, 0))   # R stem
+    d.rectangle([22, 10, 42, 18], fill=(255, 176, 0))   # R top bar
+    d.rectangle([22, 28, 42, 36], fill=(255, 176, 0))   # R middle bar
+    d.rectangle([34, 10, 42, 36], fill=(255, 176, 0))   # R bowl right
+    d.polygon([(28, 36), (50, 54), (42, 54), (22, 36)], fill=(255, 176, 0))  # R leg
+    # Plum "A" chevron underneath
+    d.polygon([(18, 54), (32, 32), (46, 54)], fill=(73, 35, 79))
     return img
 
 

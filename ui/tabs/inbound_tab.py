@@ -1,7 +1,23 @@
+import os
+import subprocess
+import sys
 import customtkinter as ctk
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
+
+
+def _open_file(path: str) -> None:
+    """Open a file in the default system viewer."""
+    try:
+        if sys.platform == "win32":
+            os.startfile(path)
+        elif sys.platform == "darwin":
+            subprocess.call(["open", path])
+        else:
+            subprocess.call(["xdg-open", path])
+    except Exception:
+        pass
 
 
 class InboundTab(ctk.CTkFrame):
@@ -49,7 +65,7 @@ class InboundTab(ctk.CTkFrame):
         hdr.pack(fill="x", padx=10)
         hdr.pack_propagate(False)
 
-        for text, w in [("Time", 155), ("File", 230), ("Destination", 210), ("Status", 90)]:
+        for text, w in [("Time", 155), ("File", 200), ("Destination", 190), ("Status", 90), ("", 70)]:
             ctk.CTkLabel(hdr, text=text, font=("", 11, "bold"),
                           width=w, anchor="w").pack(side="left", padx=8, pady=4)
 
@@ -81,23 +97,32 @@ class InboundTab(ctk.CTkFrame):
             self._status_lbl.configure(text="Not watching")
 
     def add_log(self, src: str, dest: str, status: str = "Copied", error: str = "") -> None:
-        row = ctk.CTkFrame(self._log, fg_color="transparent", height=26)
+        row = ctk.CTkFrame(self._log, fg_color="transparent", height=30)
         row.pack(fill="x")
 
         time_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         status_color = "#22C55E" if status == "Copied" else "#EF4444"
-        display_dest = dest or (error[:45] if error else "—")
+        display_dest = Path(dest).name if dest else (error[:40] if error else "—")
 
         for text, w, color in [
             (time_str,                  155, None),
-            (Path(src).name[:35],       230, None),
-            (display_dest[:40],         210, None),
+            (Path(src).name[:30],       200, None),
+            (display_dest[:35],         190, None),
             (status,                     90, status_color),
         ]:
             ctk.CTkLabel(
                 row, text=text, width=w, anchor="w",
                 text_color=color,
             ).pack(side="left", padx=8)
+
+        # Preview button — only shown when destination file exists
+        if dest and Path(dest).exists():
+            ctk.CTkButton(
+                row, text="Preview", width=68, height=22,
+                font=("", 11),
+                fg_color="transparent", border_width=1,
+                command=lambda p=dest: _open_file(p),
+            ).pack(side="left", padx=4)
 
         ctk.CTkFrame(self._log, height=1,
                      fg_color=("gray80", "gray28")).pack(fill="x")

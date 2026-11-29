@@ -32,10 +32,21 @@ class SettingsTab(ctk.CTkScrollableFrame):
     def _section_inbound(self) -> None:
         self._header("INBOUND")
         f = self._card()
-        self._field(f, "FaxTalk Receive Folder", "fax_receive_folder",
-                    r"C:\FaxTalk\Received", browse="folder", row=0)
+        self._field(f, "Inbound Fax Folder", "fax_receive_folder",
+                    r"C:\Users\User\Documents\Brother\Received", browse="folder", row=0)
         self._field(f, "WinRx Fax Folder", "winrx_fax_folder",
                     r"C:\WinRx\FaxIn", browse="folder", row=1)
+
+        # Save format selector
+        ctk.CTkLabel(f, text="Save Format", width=170, anchor="w").grid(
+            row=2, column=0, padx=(10, 4), pady=7, sticky="w")
+        self._vars["save_format"] = ctk.StringVar(
+            value=getattr(self.config, "save_format", "original"))
+        ctk.CTkOptionMenu(
+            f, variable=self._vars["save_format"],
+            values=["original", "pdf", "tif"],
+            width=160,
+        ).grid(row=2, column=1, padx=(0, 10), pady=7, sticky="w")
 
         # Auto-copy toggle
         self._vars["auto_copy_inbound"] = ctk.BooleanVar(
@@ -43,7 +54,7 @@ class SettingsTab(ctk.CTkScrollableFrame):
         ctk.CTkCheckBox(
             f, text="Auto-copy on startup if folders are set",
             variable=self._vars["auto_copy_inbound"],
-        ).grid(row=2, column=0, columnspan=3, padx=10, pady=(4, 10), sticky="w")
+        ).grid(row=3, column=0, columnspan=3, padx=10, pady=(4, 10), sticky="w")
 
     def _section_outbound(self) -> None:
         self._header("OUTBOUND")

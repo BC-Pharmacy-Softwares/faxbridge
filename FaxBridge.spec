@@ -19,7 +19,7 @@ a = Analysis(
     ["main.py"],
     pathex=[],
     binaries=[],
-    datas=ctk_datas,
+    datas=ctk_datas + [("assets", "assets")],
     hiddenimports=[
         # watchdog Windows backend
         "watchdog.observers.winapi",
@@ -39,6 +39,9 @@ a = Analysis(
         "PIL",
         "PIL.Image",
         "PIL.ImageDraw",
+        # app modules
+        "version",
+        "updater",
         # customtkinter internal
         "customtkinter.windows",
         "customtkinter.windows.widgets",

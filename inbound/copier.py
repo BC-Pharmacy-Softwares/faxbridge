@@ -7,6 +7,34 @@ from typing import Callable, Optional
 
 logger = logging.getLogger(__name__)
 
+
+def _convert_to_pdf(src: Path, dest: Path) -> None:
+    from PIL import Image
+    img = Image.open(src)
+    frames = []
+    try:
+        while True:
+            frames.append(img.copy().convert("RGB"))
+            img.seek(img.tell() + 1)
+    except EOFError:
+        pass
+    if not frames:
+        frames = [img.convert("RGB")]
+    frames[0].save(dest, format="PDF", save_all=True, append_images=frames[1:])
+
+
+def _convert_to_tif(src: Path, dest: Path) -> None:
+    from PIL import Image
+    import fitz  # PyMuPDF
+    doc = fitz.open(str(src))
+    frames = []
+    for page in doc:
+        pix = page.get_pixmap(dpi=200)
+        from PIL import Image as PILImage
+        import io
+        frames.append(PILImage.open(io.BytesIO(pix.tobytes("png"))))
+    frames[0].save(dest, format="TIFF", save_all=True, append_images=frames[1:])
+
 DEDUP_FILE_NAME = "fax-received.log"
 
 
@@ -17,11 +45,13 @@ class FaxCopier:
         data_dir: Path,
         on_copied: Optional[Callable[[str, str], None]] = None,
         on_error: Optional[Callable[[str, str], None]] = None,
+        save_format: str = "original",
     ):
         self.winrx_fax_folder = Path(winrx_fax_folder)
         self.dedup_file = data_dir / DEDUP_FILE_NAME
         self.on_copied = on_copied
         self.on_error = on_error
+        self.save_format = save_format
         self._dedup: dict = self._load_dedup()
 
     def _load_dedup(self) -> dict:
@@ -59,11 +89,26 @@ class FaxCopier:
             return False
 
         stamp = datetime.now().strftime("%Y%m%d%H%M%S")
-        dest_name = f"POSFAX{stamp}_{src.name}"
+        suffix = src.suffix.lower()
+        if self.save_format == "pdf":
+            out_suffix = ".pdf"
+        elif self.save_format == "tif":
+            out_suffix = ".tif"
+        else:
+            out_suffix = suffix
+        dest_name = f"POSFAX{stamp}_{src.stem}{out_suffix}"
         dest = self.winrx_fax_folder / dest_name
 
         try:
-            shutil.copy2(src, dest)
+            converted = False
+            if self.save_format == "pdf" and suffix in (".tif", ".tiff"):
+                _convert_to_pdf(src, dest)
+                converted = True
+            elif self.save_format == "tif" and suffix == ".pdf":
+                _convert_to_tif(src, dest)
+                converted = True
+            if not converted:
+                shutil.copy2(src, dest)
             self._dedup[key] = {
                 "dest": dest_name,
                 "ts": datetime.now().isoformat(),
@@ -71,7 +116,7 @@ class FaxCopier:
             self._save_dedup()
             logger.info("Copied %s → %s", src.name, dest_name)
             if self.on_copied:
-                self.on_copied(str(src), dest_name)
+                self.on_copied(str(src), str(dest))
             return True
         except Exception as e:
             logger.error("Failed to copy %s: %s", src.name, e)

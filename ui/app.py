@@ -1,5 +1,6 @@
 import os
 import logging
+import webbrowser
 from pathlib import Path
 
 import customtkinter as ctk
@@ -11,6 +12,8 @@ from inbound.watcher import FaxWatcher
 from inbound.copier import FaxCopier
 from outbound.sender import FaxSender
 from outbound.srfax import SRFaxSender
+import updater
+from version import __version__ as APP_VERSION
 
 ctk.set_appearance_mode("system")
 ctk.set_default_color_theme("blue")
@@ -50,6 +53,9 @@ class FaxBridgeApp(ctk.CTk):
         ):
             self.after(600, self._start_watching)
 
+        # Check for updates after 3 s (non-blocking)
+        self.after(3000, self._check_update)
+
     # ── Layout ──────────────────────────────────────────────────────────────
 
     def _build(self) -> None:
@@ -59,12 +65,26 @@ class FaxBridgeApp(ctk.CTk):
         hdr.pack(fill="x")
         hdr.pack_propagate(False)
 
-        # Brand mark (R lettermark approximated as bold text)
-        ctk.CTkLabel(
-            hdr, text="Ræ",
-            font=("Georgia", 22, "bold"),
-            text_color=BRAND_PRIMARY,
-        ).pack(side="left", padx=(16, 4), pady=10)
+        # Brand mark — load logomark image, fall back to text
+        logo_widget = None
+        try:
+            from PIL import Image as PILImage
+            import customtkinter as _ctk
+            _lm_path = Path(__file__).parent.parent / "assets" / "logomark.png"
+            if _lm_path.exists():
+                _img = PILImage.open(_lm_path).convert("RGBA").resize((36, 36), PILImage.LANCZOS)
+                _ctk_img = _ctk.CTkImage(light_image=_img, dark_image=_img, size=(36, 36))
+                logo_widget = ctk.CTkLabel(hdr, image=_ctk_img, text="")
+        except Exception:
+            pass
+        if logo_widget:
+            logo_widget.pack(side="left", padx=(12, 4), pady=10)
+        else:
+            ctk.CTkLabel(
+                hdr, text="R",
+                font=("Georgia", 22, "bold"),
+                text_color=BRAND_PRIMARY,
+            ).pack(side="left", padx=(16, 4), pady=10)
 
         ctk.CTkLabel(
             hdr, text="PharmAid",
@@ -87,6 +107,37 @@ class FaxBridgeApp(ctk.CTk):
             text_color="#877aa0",
             cursor="hand2",
         ).pack(side="right", padx=16, pady=10)
+
+        # Update banner (hidden until an update is found)
+        self._update_bar = ctk.CTkFrame(self, height=36, corner_radius=0,
+                                         fg_color=BRAND_PRIMARY)
+        self._update_bar.pack_propagate(False)
+        # (not packed yet — shown only when update available)
+
+        ctk.CTkLabel(
+            self._update_bar,
+            text="",
+            font=("", 12, "bold"),
+            text_color=BRAND_DARK,
+        ).pack(side="left", padx=16)
+        self._update_lbl = self._update_bar.winfo_children()[-1]
+
+        ctk.CTkButton(
+            self._update_bar,
+            text="Download Update",
+            height=26, width=140,
+            font=("", 11, "bold"),
+            fg_color=BRAND_DARK, hover_color=BRAND_PLUM,
+            text_color="white",
+            command=self._open_releases,
+        ).pack(side="right", padx=12, pady=4)
+
+        ctk.CTkButton(
+            self._update_bar, text="✕", width=26, height=26,
+            font=("", 11), fg_color="transparent",
+            text_color=BRAND_DARK,
+            command=lambda: self._update_bar.pack_forget(),
+        ).pack(side="right", pady=4)
 
         # Tab view
         self.tabs = ctk.CTkTabview(self)
@@ -127,6 +178,7 @@ class FaxBridgeApp(ctk.CTk):
                 0, self.inbound_tab.add_log, src, dest, "Copied"),
             on_error=lambda src, err: self.after(
                 0, self.inbound_tab.add_log, src, "", "Error", err),
+            save_format=getattr(self.config, "save_format", "original"),
         )
 
     def _start_watching(self) -> None:
@@ -135,7 +187,7 @@ class FaxBridgeApp(ctk.CTk):
         if not self.config.fax_receive_folder:
             messagebox.showwarning(
                 "Settings Required",
-                "Set the FaxTalk receive folder in Settings first.",
+                "Set the Brother inbound fax folder in Settings first.",
             )
             return
         if not self.config.winrx_fax_folder:
@@ -174,6 +226,25 @@ class FaxBridgeApp(ctk.CTk):
         # Restart watcher if it was running so it picks up new paths
         if self._watcher and self._watcher.is_running:
             self._start_watching()
+
+    # ── Update check ─────────────────────────────────────────────────────────
+
+    def _check_update(self) -> None:
+        def _on_result(available: bool, version: str, url: str) -> None:
+            if available:
+                self.after(0, self._show_update_banner, version, url)
+        updater.check_async(_on_result)
+
+    def _show_update_banner(self, version: str, url: str) -> None:
+        self._update_url = url
+        self._update_lbl.configure(
+            text=f"FaxBridge {version} is available — you have {APP_VERSION}"
+        )
+        self._update_bar.pack(fill="x", after=self.winfo_children()[0])
+
+    def _open_releases(self) -> None:
+        url = getattr(self, "_update_url", updater.RELEASES_URL)
+        webbrowser.open(url)
 
     # ── Window protocol ──────────────────────────────────────────────────────
 

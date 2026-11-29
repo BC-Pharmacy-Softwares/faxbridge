@@ -32,21 +32,17 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      # ── Placeholder icon (CI only — replace with real icon.ico in assets/) ─
-      - name: Create placeholder icon
+      # ── Ensure ICO exists (convert from PNG if needed) ───────────────────────
+      - name: Ensure icon.ico exists
         shell: python
         run: |
-          from PIL import Image, ImageDraw
-          img = Image.new("RGBA", (256, 256), "#1E1625")
-          d = ImageDraw.Draw(img)
-          d.rectangle([30, 20, 180, 240], fill="#1E1625")
-          d.rectangle([35, 25, 175, 235], fill="white")
-          for y in [60, 90, 120, 150]:
-              d.rectangle([50, y, 160, y+10], fill="#FFB000")
-          import os
-          os.makedirs("assets", exist_ok=True)
-          img.save("assets/icon.ico", format="ICO",
-                   sizes=[(16,16),(32,32),(48,48),(256,256)])
+          from pathlib import Path
+          ico = Path("assets/icon.ico")
+          png = Path("assets/icon.png")
+          if not ico.exists() and png.exists():
+              from PIL import Image
+              img = Image.open(png).convert("RGBA")
+              img.save(ico, format="ICO", sizes=[(16,16),(32,32),(48,48),(64,64),(256,256)])
 
       # ── Build ─────────────────────────────────────────────────────────────
       - name: Build with PyInstaller

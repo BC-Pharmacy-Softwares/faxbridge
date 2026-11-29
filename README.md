@@ -2,7 +2,7 @@
 
 > Inbound & outbound fax management for WinRx pharmacies — by [PharmAid](https://www.pharmaid.ca)
 
-FaxBridge is a Windows desktop application that connects your FaxTalk receive folder to WinRx and lets you send outbound faxes through Brother PC-FAX or SRFax cloud — all with PharmAid branding, professional cover pages, and automatic WinRx doctor lookup.
+FaxBridge is a Windows desktop application that connects your Brother fax receive folder to WinRx and lets you send outbound faxes through Brother PC-FAX or SRFax cloud — all with PharmAid branding, professional cover pages, and automatic WinRx doctor lookup.
 
 ---
 
@@ -18,7 +18,7 @@ FaxBridge is a Windows desktop application that connects your FaxTalk receive fo
 
 | Feature | Detail |
 |---|---|
-| **Inbound monitoring** | Watches FaxTalk receive folder; copies PDF / TIF automatically to WinRx fax folder |
+| **Inbound monitoring** | Watches Brother fax receive folder; copies PDF / TIF automatically to WinRx fax folder |
 | **Deduplication** | Name + size key prevents double-copies across restarts |
 | **Outbound (Brother)** | Prints to Brother PC-FAX v.3.2; auto-fills fax number + clicks Start |
 | **Outbound (SRFax)** | Sends via SRFax cloud API; reads credentials from WinRx SRFAX table or config |
@@ -34,7 +34,7 @@ FaxBridge is a Windows desktop application that connects your FaxTalk receive fo
 1. Download `FaxBridge.exe` from [Releases](https://github.com/pharmaid/faxbridge/releases/latest)
 2. Run the installer — no Python or dependencies required
 3. On first launch, go to **Settings** and configure:
-   - FaxTalk receive folder (e.g. `C:\FaxTalk\Received`)
+   - Brother inbound fax folder (e.g. `C:\Users\User\Documents\Brother\Received`)
    - WinRx fax folder (e.g. `C:\WinRx\FaxIn`)
    - Company name, address, phone, fax, logo
    - Outbound method: **Brother PC-FAX** or **SRFax**

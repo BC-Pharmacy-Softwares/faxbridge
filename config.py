@@ -31,6 +31,9 @@ class Config:
     company_logo: str = ""
     sender_name: str = ""
 
+    # Inbound format: "original" | "pdf" | "tif"
+    save_format: str = "original"
+
     # Database
     db_server: str = r"localhost\SQLEXPRESS"
     db_name: str = "winrxdata"
