@@ -44,6 +44,7 @@ a = Analysis(
         # app modules
         "version",
         "updater",
+        "outbound.winfax",
         # customtkinter internal
         "customtkinter.windows",
         "customtkinter.windows.widgets",

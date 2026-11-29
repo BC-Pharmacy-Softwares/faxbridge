@@ -15,7 +15,7 @@ class Config:
     auto_copy_inbound: bool = True
 
     # Outbound
-    outbound_method: str = "brother"       # "brother" | "srfax"
+    outbound_method: str = "brother"       # "brother" | "winfax" | "srfax"
     printer_name: str = "Brother PC-FAX v.3.2"
 
     # SRFax (leave blank to use credentials from WinRx SRFAX table)

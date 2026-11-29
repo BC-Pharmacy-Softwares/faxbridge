@@ -79,33 +79,45 @@ class SettingsTab(ctk.CTkScrollableFrame):
             value=getattr(self.config, "outbound_method", "brother"))
         method_menu = ctk.CTkOptionMenu(
             f, variable=self._vars["outbound_method"],
-            values=["brother", "srfax"],
-            width=160,
+            values=["brother", "winfax", "srfax"],
+            width=200,
         )
         method_menu.grid(row=0, column=1, padx=(0, 10), pady=7, sticky="w")
 
+        ctk.CTkLabel(
+            f,
+            text="brother = Brother PC-FAX  •  winfax = Windows Fax & Scan (Canon, modem, etc.)  •  srfax = Internet Fax",
+            font=("", 10), text_color="gray", anchor="w",
+        ).grid(row=1, column=0, columnspan=3, padx=10, pady=(0, 4), sticky="w")
+
         # Printer name row with Pick button
-        ctk.CTkLabel(f, text="Printer Name (Brother)", width=170, anchor="w").grid(
-            row=1, column=0, padx=(10, 4), pady=7, sticky="w")
+        ctk.CTkLabel(f, text="Fax Printer Name", width=170, anchor="w").grid(
+            row=2, column=0, padx=(10, 4), pady=7, sticky="w")
         self._vars["printer_name"] = ctk.StringVar(
             value=getattr(self.config, "printer_name", "Brother PC-FAX v.3.2"))
         ctk.CTkEntry(f, textvariable=self._vars["printer_name"]).grid(
-            row=1, column=1, padx=(0, 6), pady=7, sticky="ew")
+            row=2, column=1, padx=(0, 6), pady=7, sticky="ew")
         ctk.CTkButton(f, text="Pick…", width=70,
                       command=self._pick_printer).grid(
-            row=1, column=2, padx=(0, 10), pady=7)
+            row=2, column=2, padx=(0, 10), pady=7)
+
+        ctk.CTkLabel(
+            f,
+            text="For 'winfax' set this to your Windows fax printer name (e.g. Fax, Canon Fax, etc.)",
+            font=("", 10), text_color="gray", anchor="w",
+        ).grid(row=3, column=0, columnspan=3, padx=10, pady=(0, 4), sticky="w")
 
         # SRFax credentials
         ctk.CTkLabel(f, text="── SRFax credentials ──", width=170,
                      text_color="gray", anchor="w").grid(
-            row=2, column=0, columnspan=3, padx=10, pady=(12, 2), sticky="w")
+            row=4, column=0, columnspan=3, padx=10, pady=(12, 2), sticky="w")
         ctk.CTkLabel(f, text="Leave blank to auto-read from WinRx SRFAX table",
                      font=("", 10), text_color="gray", anchor="w").grid(
-            row=3, column=0, columnspan=3, padx=10, pady=(0, 6), sticky="w")
+            row=5, column=0, columnspan=3, padx=10, pady=(0, 6), sticky="w")
 
-        self._field(f, "SRFax Access ID",    "srfax_access_id",  "", row=4)
-        self._field(f, "SRFax Password",     "srfax_access_pwd", "", row=5)
-        self._field(f, "Caller ID (fax #)",  "srfax_caller_id",  "17805550101", row=6)
+        self._field(f, "SRFax Access ID",    "srfax_access_id",  "", row=6)
+        self._field(f, "SRFax Password",     "srfax_access_pwd", "", row=7)
+        self._field(f, "Caller ID (fax #)",  "srfax_caller_id",  "17805550101", row=8)
 
     def _section_company(self) -> None:
         self._header("COMPANY  (cover page)")

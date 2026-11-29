@@ -196,6 +196,35 @@ class WinRxMonitor:
                 subject=job.subject,
             )
 
+        elif method == "winfax":
+            from outbound import winfax
+            from outbound.coverpage import generate_cover_page
+
+            files_to_print = []
+            if job.coversheet:
+                cover = generate_cover_page(
+                    to_name=job.name or job.fax_num,
+                    to_fax=job.fax_num,
+                    from_name=self.config.sender_name or self.config.company_name,
+                    company_name=self.config.company_name,
+                    company_address=self.config.company_address,
+                    company_phone=self.config.company_phone,
+                    company_fax=self.config.company_fax,
+                    re=job.subject,
+                    notes=job.note,
+                    total_pages=1 + (1 if job.doc_path else 0),
+                    logo_path=self.config.company_logo or None,
+                )
+                files_to_print.append(cover)
+            if job.doc_path and job.doc_path.exists():
+                files_to_print.append(str(job.doc_path))
+
+            if not files_to_print:
+                raise ValueError("No document to send")
+
+            for f in files_to_print:
+                winfax.send(f, job.fax_num, self.config.printer_name)
+
         else:  # brother
             from outbound import brother
             from outbound.coverpage import generate_cover_page
