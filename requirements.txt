@@ -6,3 +6,7 @@ Pillow>=10.0.0
 PyMuPDF>=1.23.0
 pystray>=0.19.0
 pyinstaller>=6.0.0
+# Dialog automation extras (Windows only; imported lazily, all optional)
+uiautomation>=2.0.18   # Strategy 2: high-level UIA wrapper (yinkaisheng)
+pywinauto>=0.6.8        # Strategy 3: UIA-backend automation
+comtypes>=1.4.1         # Strategy 1: IUIAutomation COM (often already present)
