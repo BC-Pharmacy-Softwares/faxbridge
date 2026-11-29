@@ -1,0 +1,234 @@
+"""
+WinRx Outgoing Fax Monitor.
+
+WinRx saves a pair of files to the outgoing fax folder:
+  <name>.xml  — job metadata (FAXNUM, NAME, SUBJECT, NOTE, COVERSHEET)
+  <name>.pdf  — the document to fax (optional; may be absent for cover-only jobs)
+
+FaxBridge watches that folder, parses each XML, sends the fax, then moves
+both files to a Sent/ or Failed/ subfolder.
+"""
+import logging
+import threading
+import time
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Callable, Optional
+
+logger = logging.getLogger(__name__)
+
+DOC_EXTENSIONS = [".pdf", ".tif", ".tiff", ".PDF", ".TIF", ".TIFF"]
+
+
+@dataclass
+class FaxJob:
+    fax_num: str
+    name: str
+    company: str
+    subject: str
+    note: str
+    coversheet: bool
+    xml_path: Path
+    doc_path: Optional[Path]
+
+
+def _find_companion(xml_path: Path) -> Optional[Path]:
+    for ext in DOC_EXTENSIONS:
+        p = xml_path.with_suffix(ext)
+        if p.exists():
+            return p
+    return None
+
+
+def parse_job(xml_path: Path) -> FaxJob:
+    tree = ET.parse(xml_path)
+    root = tree.getroot()
+    return FaxJob(
+        fax_num=(root.findtext("FAXNUM") or "").strip(),
+        name=(root.findtext("NAME") or "").strip(),
+        company=(root.findtext("COMPANY") or "").strip(),
+        subject=(root.findtext("SUBJECT") or "").strip(),
+        note=(root.findtext("NOTE") or "").strip(),
+        coversheet=(root.findtext("COVERSHEET") or "N").strip().upper() == "Y",
+        xml_path=xml_path,
+        doc_path=_find_companion(xml_path),
+    )
+
+
+def _move(path: Path, subfolder: Path) -> None:
+    subfolder.mkdir(parents=True, exist_ok=True)
+    dest = subfolder / path.name
+    try:
+        path.rename(dest)
+    except Exception as e:
+        logger.warning("Could not move %s → %s: %s", path, dest, e)
+
+
+class WinRxMonitor:
+    """
+    Polls the WinRx outgoing fax folder every `interval` seconds.
+    For each .xml job found, sends the fax and moves files to Sent/ or Failed/.
+    """
+
+    def __init__(
+        self,
+        folder: str,
+        config,
+        on_sent: Optional[Callable[[FaxJob], None]] = None,
+        on_failed: Optional[Callable[[FaxJob, str], None]] = None,
+        interval: int = 20,
+    ):
+        self.folder = Path(folder)
+        self.config = config
+        self.on_sent = on_sent
+        self.on_failed = on_failed
+        self.interval = interval
+        self._stop_event = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    @property
+    def is_running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self) -> None:
+        self._stop_event.clear()
+        self._thread = threading.Thread(
+            target=self._loop, daemon=True, name="winrx-monitor")
+        self._thread.start()
+        logger.info("WinRx monitor started → %s", self.folder)
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        logger.info("WinRx monitor stopped")
+
+    # ── Internal ─────────────────────────────────────────────────────────────
+
+    def _loop(self) -> None:
+        while not self._stop_event.is_set():
+            try:
+                self._scan()
+            except Exception as e:
+                logger.error("WinRx scan error: %s", e)
+            self._stop_event.wait(self.interval)
+
+    def _scan(self) -> None:
+        if not self.folder.exists():
+            return
+        for xml_path in sorted(self.folder.glob("*.xml")):
+            if self._stop_event.is_set():
+                break
+            # Wait briefly so WinRx finishes writing both files
+            time.sleep(1.5)
+            self._process(xml_path)
+
+    def _process(self, xml_path: Path) -> None:
+        try:
+            job = parse_job(xml_path)
+        except Exception as e:
+            logger.error("Could not parse %s: %s", xml_path.name, e)
+            return
+
+        if not job.fax_num:
+            logger.warning("No fax number in %s — skipping", xml_path.name)
+            return
+
+        logger.info("Processing job %s → %s", xml_path.name, job.fax_num)
+
+        try:
+            self._send(job)
+            ts = datetime.now().strftime("%Y-%m-%d")
+            sent_dir = self.folder / "Sent" / ts
+            _move(job.xml_path, sent_dir)
+            if job.doc_path and job.doc_path.exists():
+                _move(job.doc_path, sent_dir)
+            if self.on_sent:
+                self.on_sent(job)
+        except Exception as e:
+            logger.error("Failed to send %s: %s", xml_path.name, e)
+            failed_dir = self.folder / "Failed"
+            _move(job.xml_path, failed_dir)
+            if job.doc_path and job.doc_path.exists():
+                _move(job.doc_path, failed_dir)
+            if self.on_failed:
+                self.on_failed(job, str(e))
+
+    def _send(self, job: FaxJob) -> None:
+        method = getattr(self.config, "outbound_method", "srfax")
+
+        if method == "srfax":
+            from outbound.srfax import send_fax, load_credentials_from_winrx
+
+            access_id = self.config.srfax_access_id
+            access_pwd = self.config.srfax_access_pwd
+            caller_id = self.config.srfax_caller_id
+
+            if not access_id or not access_pwd:
+                creds = load_credentials_from_winrx(
+                    self.config.db_server, self.config.db_name)
+                access_id = creds.get("access_id", access_id)
+                access_pwd = creds.get("access_pwd", access_pwd)
+                caller_id = creds.get("caller_id", caller_id)
+
+            files = []
+            if job.coversheet:
+                from outbound.coverpage import generate_cover_page
+                cover = generate_cover_page(
+                    to_name=job.name or job.fax_num,
+                    to_fax=job.fax_num,
+                    from_name=self.config.sender_name or self.config.company_name,
+                    company_name=self.config.company_name,
+                    company_address=self.config.company_address,
+                    company_phone=self.config.company_phone,
+                    company_fax=self.config.company_fax,
+                    re=job.subject,
+                    notes=job.note,
+                    total_pages=1 + (1 if job.doc_path else 0),
+                    logo_path=self.config.company_logo or None,
+                )
+                files.append(cover)
+            if job.doc_path and job.doc_path.exists():
+                files.append(str(job.doc_path))
+
+            if not files:
+                raise ValueError("No document to send (no cover page, no attachment)")
+
+            send_fax(
+                access_id=access_id,
+                access_pwd=access_pwd,
+                to_fax=job.fax_num,
+                files=files,
+                caller_id=caller_id,
+                subject=job.subject,
+            )
+
+        else:  # brother
+            from outbound import brother
+            from outbound.coverpage import generate_cover_page
+
+            files_to_print = []
+            if job.coversheet:
+                cover = generate_cover_page(
+                    to_name=job.name or job.fax_num,
+                    to_fax=job.fax_num,
+                    from_name=self.config.sender_name or self.config.company_name,
+                    company_name=self.config.company_name,
+                    company_address=self.config.company_address,
+                    company_phone=self.config.company_phone,
+                    company_fax=self.config.company_fax,
+                    re=job.subject,
+                    notes=job.note,
+                    total_pages=1 + (1 if job.doc_path else 0),
+                    logo_path=self.config.company_logo or None,
+                )
+                files_to_print.append(cover)
+            if job.doc_path and job.doc_path.exists():
+                files_to_print.append(str(job.doc_path))
+
+            if not files_to_print:
+                raise ValueError("No document to send")
+
+            for f in files_to_print:
+                brother.print_file(f, self.config.printer_name)
+            brother.fill_dialog(job.fax_num)

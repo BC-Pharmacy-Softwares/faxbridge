@@ -8,10 +8,12 @@ import customtkinter as ctk
 from ui.tabs.inbound_tab import InboundTab
 from ui.tabs.outbound_tab import OutboundTab
 from ui.tabs.settings_tab import SettingsTab
+from ui.tabs.winrx_tab import WinRxTab
 from inbound.watcher import FaxWatcher
 from inbound.copier import FaxCopier
 from outbound.sender import FaxSender
 from outbound.srfax import SRFaxSender
+from outbound.winrx_monitor import WinRxMonitor
 import updater
 from version import __version__ as APP_VERSION
 
@@ -41,17 +43,25 @@ class FaxBridgeApp(ctk.CTk):
         self.minsize(820, 580)
 
         self._watcher: FaxWatcher | None = None
+        self._winrx_monitor: WinRxMonitor | None = None
         self._sender = self._make_sender()
 
         self._build()
 
-        # Auto-start if everything is configured
+        # Auto-start inbound watcher
         if (
             config.fax_receive_folder
             and config.winrx_fax_folder
             and config.auto_copy_inbound
         ):
             self.after(600, self._start_watching)
+
+        # Auto-start WinRx outgoing monitor
+        if (
+            getattr(config, "outgoing_fax_folder", "")
+            and getattr(config, "auto_monitor_outgoing", True)
+        ):
+            self.after(800, self._start_winrx_monitor)
 
         # Check for updates after 3 s (non-blocking)
         self.after(3000, self._check_update)
@@ -143,7 +153,7 @@ class FaxBridgeApp(ctk.CTk):
         self.tabs = ctk.CTkTabview(self)
         self.tabs.pack(fill="both", expand=True, padx=12, pady=12)
 
-        for name in ("Inbound", "Send Fax", "Settings"):
+        for name in ("Inbound", "WinRx Outgoing", "Send Fax", "Settings"):
             self.tabs.add(name)
 
         self.inbound_tab = InboundTab(
@@ -153,6 +163,14 @@ class FaxBridgeApp(ctk.CTk):
             watcher_stop_cb=self._stop_watching,
         )
         self.inbound_tab.pack(fill="both", expand=True)
+
+        self.winrx_tab = WinRxTab(
+            self.tabs.tab("WinRx Outgoing"),
+            self.config,
+            monitor_start_cb=self._start_winrx_monitor,
+            monitor_stop_cb=self._stop_winrx_monitor,
+        )
+        self.winrx_tab.pack(fill="both", expand=True)
 
         self.outbound_tab = OutboundTab(
             self.tabs.tab("Send Fax"),
@@ -214,18 +232,40 @@ class FaxBridgeApp(ctk.CTk):
         self.inbound_tab.set_watching(False)
         logger.info("Stopped watching")
 
+    def _start_winrx_monitor(self) -> None:
+        folder = getattr(self.config, "outgoing_fax_folder", "")
+        if not folder:
+            return
+        if self._winrx_monitor:
+            self._winrx_monitor.stop()
+        self._winrx_monitor = WinRxMonitor(
+            folder=folder,
+            config=self.config,
+            on_sent=lambda job: self.after(0, self.winrx_tab.add_sent, job),
+            on_failed=lambda job, err: self.after(0, self.winrx_tab.add_failed, job, err),
+        )
+        self._winrx_monitor.start()
+        self.winrx_tab.set_running(True, folder)
+        logger.info("WinRx monitor started on %s", folder)
+
+    def _stop_winrx_monitor(self) -> None:
+        if self._winrx_monitor:
+            self._winrx_monitor.stop()
+        self.winrx_tab.set_running(False)
+        logger.info("WinRx monitor stopped")
+
     def _make_sender(self):
         if self.config.outbound_method == "srfax":
             return SRFaxSender(self.config)
         return FaxSender(self.config)
 
     def _on_settings_saved(self) -> None:
-        # Re-create sender in case the method changed
         self._sender = self._make_sender()
         self.outbound_tab.sender = self._sender
-        # Restart watcher if it was running so it picks up new paths
         if self._watcher and self._watcher.is_running:
             self._start_watching()
+        if self._winrx_monitor and self._winrx_monitor.is_running:
+            self._start_winrx_monitor()
 
     # ── Update check ─────────────────────────────────────────────────────────
 

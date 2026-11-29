@@ -16,6 +16,7 @@ class SettingsTab(ctk.CTkScrollableFrame):
 
     def _build(self) -> None:
         self._section_inbound()
+        self._section_winrx()
         self._section_outbound()
         self._section_company()
         self._section_database()
@@ -55,6 +56,19 @@ class SettingsTab(ctk.CTkScrollableFrame):
             f, text="Auto-copy on startup if folders are set",
             variable=self._vars["auto_copy_inbound"],
         ).grid(row=3, column=0, columnspan=3, padx=10, pady=(4, 10), sticky="w")
+
+    def _section_winrx(self) -> None:
+        self._header("WINRX OUTGOING  (network fax jobs)")
+        f = self._card()
+        self._field(f, "Outgoing Fax Jobs Folder", "outgoing_fax_folder",
+                    r"D:\WinRX\pdf\FAXES\Outgoing Fax", browse="folder", row=0)
+
+        self._vars["auto_monitor_outgoing"] = ctk.BooleanVar(
+            value=getattr(self.config, "auto_monitor_outgoing", True))
+        ctk.CTkCheckBox(
+            f, text="Auto-start monitoring on launch",
+            variable=self._vars["auto_monitor_outgoing"],
+        ).grid(row=1, column=0, columnspan=3, padx=10, pady=(4, 10), sticky="w")
 
     def _section_outbound(self) -> None:
         self._header("OUTBOUND")

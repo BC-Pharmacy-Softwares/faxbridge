@@ -34,6 +34,10 @@ class Config:
     # Inbound format: "original" | "pdf" | "tif"
     save_format: str = "original"
 
+    # WinRx outgoing fax jobs folder
+    outgoing_fax_folder: str = r"D:\WinRX\pdf\FAXES\Outgoing Fax"
+    auto_monitor_outgoing: bool = True
+
     # Database
     db_server: str = r"localhost\SQLEXPRESS"
     db_name: str = "winrxdata"
