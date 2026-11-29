@@ -1,0 +1,54 @@
+import json
+import os
+from pathlib import Path
+from dataclasses import dataclass, field, asdict
+
+CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "FaxBridge"
+CONFIG_FILE = CONFIG_DIR / "config.json"
+
+
+@dataclass
+class Config:
+    # Inbound
+    fax_receive_folder: str = ""
+    winrx_fax_folder: str = ""
+    auto_copy_inbound: bool = True
+
+    # Outbound
+    outbound_method: str = "brother"       # "brother" | "srfax"
+    printer_name: str = "Brother PC-FAX v.3.2"
+
+    # SRFax (leave blank to use credentials from WinRx SRFAX table)
+    srfax_access_id:  str = ""
+    srfax_access_pwd: str = ""
+    srfax_caller_id:  str = ""
+
+    # Company info (cover page)
+    company_name: str = ""
+    company_address: str = ""
+    company_phone: str = ""
+    company_fax: str = ""
+    company_logo: str = ""
+    sender_name: str = ""
+
+    # Database
+    db_server: str = r"localhost\SQLEXPRESS"
+    db_name: str = "winrxdata"
+
+    @classmethod
+    def load(cls) -> "Config":
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        if CONFIG_FILE.exists():
+            try:
+                with open(CONFIG_FILE) as f:
+                    data = json.load(f)
+                known = {k: v for k, v in data.items() if k in cls.__dataclass_fields__}
+                return cls(**known)
+            except Exception:
+                pass
+        return cls()
+
+    def save(self) -> None:
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        with open(CONFIG_FILE, "w") as f:
+            json.dump(asdict(self), f, indent=2)

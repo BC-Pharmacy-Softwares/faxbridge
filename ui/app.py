@@ -1,0 +1,182 @@
+import os
+import logging
+from pathlib import Path
+
+import customtkinter as ctk
+
+from ui.tabs.inbound_tab import InboundTab
+from ui.tabs.outbound_tab import OutboundTab
+from ui.tabs.settings_tab import SettingsTab
+from inbound.watcher import FaxWatcher
+from inbound.copier import FaxCopier
+from outbound.sender import FaxSender
+from outbound.srfax import SRFaxSender
+
+ctk.set_appearance_mode("system")
+ctk.set_default_color_theme("blue")
+
+# PharmAid brand palette
+BRAND_PRIMARY   = "#FFB000"   # Amber gold
+BRAND_DARK      = "#1E1625"   # Aubergine
+BRAND_PLUM      = "#49234F"   # Rich plum
+BRAND_MAGENTA   = "#873D70"   # Magenta
+BRAND_LIGHT     = "#F5F0F7"   # Off-white
+
+logger = logging.getLogger(__name__)
+
+DATA_DIR = Path(os.environ.get("APPDATA", Path.home())) / "FaxBridge"
+
+
+class FaxBridgeApp(ctk.CTk):
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+        self.title("FaxBridge")
+        self.geometry("980x670")
+        self.minsize(820, 580)
+
+        self._watcher: FaxWatcher | None = None
+        self._sender = self._make_sender()
+
+        self._build()
+
+        # Auto-start if everything is configured
+        if (
+            config.fax_receive_folder
+            and config.winrx_fax_folder
+            and config.auto_copy_inbound
+        ):
+            self.after(600, self._start_watching)
+
+    # ── Layout ──────────────────────────────────────────────────────────────
+
+    def _build(self) -> None:
+        # App header — PharmAid brand bar
+        hdr = ctk.CTkFrame(self, height=56, corner_radius=0,
+                            fg_color=BRAND_DARK)
+        hdr.pack(fill="x")
+        hdr.pack_propagate(False)
+
+        # Brand mark (R lettermark approximated as bold text)
+        ctk.CTkLabel(
+            hdr, text="Ræ",
+            font=("Georgia", 22, "bold"),
+            text_color=BRAND_PRIMARY,
+        ).pack(side="left", padx=(16, 4), pady=10)
+
+        ctk.CTkLabel(
+            hdr, text="PharmAid",
+            font=("", 18, "bold"),
+            text_color="white",
+        ).pack(side="left", padx=(0, 12), pady=10)
+
+        ctk.CTkFrame(hdr, width=1, fg_color="#444060").pack(
+            side="left", fill="y", pady=14)
+
+        ctk.CTkLabel(
+            hdr, text="FaxBridge",
+            font=("", 13),
+            text_color=BRAND_PRIMARY,
+        ).pack(side="left", padx=12, pady=10)
+
+        ctk.CTkLabel(
+            hdr, text="pharmaid.ca",
+            font=("", 10),
+            text_color="#877aa0",
+            cursor="hand2",
+        ).pack(side="right", padx=16, pady=10)
+
+        # Tab view
+        self.tabs = ctk.CTkTabview(self)
+        self.tabs.pack(fill="both", expand=True, padx=12, pady=12)
+
+        for name in ("Inbound", "Send Fax", "Settings"):
+            self.tabs.add(name)
+
+        self.inbound_tab = InboundTab(
+            self.tabs.tab("Inbound"),
+            self.config,
+            watcher_start_cb=self._start_watching,
+            watcher_stop_cb=self._stop_watching,
+        )
+        self.inbound_tab.pack(fill="both", expand=True)
+
+        self.outbound_tab = OutboundTab(
+            self.tabs.tab("Send Fax"),
+            self.config,
+            self._sender,
+        )
+        self.outbound_tab.pack(fill="both", expand=True)
+
+        self.settings_tab = SettingsTab(
+            self.tabs.tab("Settings"),
+            self.config,
+            save_callback=self._on_settings_saved,
+        )
+        self.settings_tab.pack(fill="both", expand=True)
+
+    # ── Watcher control ──────────────────────────────────────────────────────
+
+    def _make_copier(self) -> FaxCopier:
+        return FaxCopier(
+            winrx_fax_folder=self.config.winrx_fax_folder,
+            data_dir=DATA_DIR,
+            on_copied=lambda src, dest: self.after(
+                0, self.inbound_tab.add_log, src, dest, "Copied"),
+            on_error=lambda src, err: self.after(
+                0, self.inbound_tab.add_log, src, "", "Error", err),
+        )
+
+    def _start_watching(self) -> None:
+        from tkinter import messagebox
+
+        if not self.config.fax_receive_folder:
+            messagebox.showwarning(
+                "Settings Required",
+                "Set the FaxTalk receive folder in Settings first.",
+            )
+            return
+        if not self.config.winrx_fax_folder:
+            messagebox.showwarning(
+                "Settings Required",
+                "Set the WinRx fax folder in Settings first.",
+            )
+            return
+
+        copier = self._make_copier()
+
+        if self._watcher:
+            self._watcher.restart(self.config.fax_receive_folder, copier)
+        else:
+            self._watcher = FaxWatcher(self.config.fax_receive_folder, copier)
+            self._watcher.start()
+
+        self.inbound_tab.set_watching(True, self.config.fax_receive_folder)
+        logger.info("Started watching %s", self.config.fax_receive_folder)
+
+    def _stop_watching(self) -> None:
+        if self._watcher:
+            self._watcher.stop()
+        self.inbound_tab.set_watching(False)
+        logger.info("Stopped watching")
+
+    def _make_sender(self):
+        if self.config.outbound_method == "srfax":
+            return SRFaxSender(self.config)
+        return FaxSender(self.config)
+
+    def _on_settings_saved(self) -> None:
+        # Re-create sender in case the method changed
+        self._sender = self._make_sender()
+        self.outbound_tab.sender = self._sender
+        # Restart watcher if it was running so it picks up new paths
+        if self._watcher and self._watcher.is_running:
+            self._start_watching()
+
+    # ── Window protocol ──────────────────────────────────────────────────────
+
+    def on_close(self) -> None:
+        """Hide to tray instead of quitting."""
+        self.withdraw()
