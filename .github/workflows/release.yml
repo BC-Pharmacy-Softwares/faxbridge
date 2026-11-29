@@ -8,6 +8,9 @@ on:
   # Also allow manual trigger from the Actions tab
   workflow_dispatch:
 
+permissions:
+  contents: write   # needed to create GitHub Releases
+
 jobs:
   build-windows:
     name: Build FaxBridge.exe (Windows)
@@ -67,26 +70,24 @@ jobs:
       # ── Create GitHub Release (only on tag pushes) ────────────────────────
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v1
         with:
+          tag_name: ${{ github.ref_name }}
           name: "FaxBridge ${{ github.ref_name }}"
           body: |
             ## PharmAid FaxBridge ${{ github.ref_name }}
 
             ### Install
-            1. Download `FaxBridge-Windows.zip` below
+            1. Download **FaxBridge-Windows.zip** below
             2. Extract to any folder (e.g. `C:\FaxBridge\`)
             3. Run `FaxBridge.exe`
-            4. Configure folders, company info, and outbound method in **Settings**
-
-            ### What's new
-            See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md)
-            or the commit history for details.
+            4. Go to **Settings** and configure your folders, company info, and outbound method
 
             ---
             Powered by [PharmAid](https://www.pharmaid.ca) — Digital healthcare intelligence for BC pharmacies.
           files: FaxBridge-Windows.zip
           draft: false
           prerelease: false
+          generate_release_notes: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
