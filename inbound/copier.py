@@ -96,7 +96,7 @@ class FaxCopier:
             out_suffix = ".tif"
         else:
             out_suffix = suffix
-        dest_name = f"POSFAX{stamp}_{src.stem}{out_suffix}"
+        dest_name = f"FAXBRIDGE{stamp}_{src.stem}{out_suffix}"
         dest = self.winrx_fax_folder / dest_name
 
         try:
