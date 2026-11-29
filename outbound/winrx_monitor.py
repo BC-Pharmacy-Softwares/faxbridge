@@ -78,12 +78,14 @@ class WinRxMonitor:
         config,
         on_sent: Optional[Callable[[FaxJob], None]] = None,
         on_failed: Optional[Callable[[FaxJob, str], None]] = None,
+        confirm_cb: Optional[Callable] = None,
         interval: int = 20,
     ):
         self.folder = Path(folder)
         self.config = config
         self.on_sent = on_sent
         self.on_failed = on_failed
+        self.confirm_cb = confirm_cb
         self.interval = interval
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -135,6 +137,14 @@ class WinRxMonitor:
             return
 
         logger.info("Processing job %s → %s", xml_path.name, job.fax_num)
+
+        # Ask user to confirm (and optionally edit) the fax number before sending
+        if self.confirm_cb is not None:
+            confirmed = self.confirm_cb(job)
+            if confirmed is None:
+                logger.info("User cancelled fax job %s", xml_path.name)
+                return
+            job.fax_num = confirmed
 
         try:
             self._send(job)

@@ -45,6 +45,7 @@ a = Analysis(
         "version",
         "updater",
         "outbound.winfax",
+        "ui.dialogs.confirm_fax",
         # customtkinter internal
         "customtkinter.windows",
         "customtkinter.windows.widgets",

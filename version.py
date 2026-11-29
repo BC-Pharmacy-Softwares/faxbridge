@@ -1,2 +1,2 @@
-__version__ = "1.1.4"
+__version__ = "1.1.5"
 GITHUB_REPO = "BC-Pharmacy-Softwares/faxbridge"
