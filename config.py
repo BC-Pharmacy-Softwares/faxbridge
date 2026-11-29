@@ -38,9 +38,6 @@ class Config:
     outgoing_fax_folder: str = r"D:\WinRX\pdf\FAXES\Outgoing Fax"
     auto_monitor_outgoing: bool = True
 
-    # Database
-    db_server: str = r"localhost\SQLEXPRESS"
-    db_name: str = "winrxdata"
 
     @classmethod
     def load(cls) -> "Config":

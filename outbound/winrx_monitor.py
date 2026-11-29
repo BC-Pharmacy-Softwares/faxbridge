@@ -164,13 +164,6 @@ class WinRxMonitor:
             access_pwd = self.config.srfax_access_pwd
             caller_id = self.config.srfax_caller_id
 
-            if not access_id or not access_pwd:
-                creds = load_credentials_from_winrx(
-                    self.config.db_server, self.config.db_name)
-                access_id = creds.get("access_id", access_id)
-                access_pwd = creds.get("access_pwd", access_pwd)
-                caller_id = creds.get("caller_id", caller_id)
-
             files = []
             if job.coversheet:
                 from outbound.coverpage import generate_cover_page

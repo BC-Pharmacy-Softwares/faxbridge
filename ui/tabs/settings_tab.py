@@ -1,7 +1,6 @@
 import customtkinter as ctk
 from tkinter import filedialog, messagebox
 from typing import Callable, Optional
-import db.winrx as winrx_db
 
 
 class SettingsTab(ctk.CTkScrollableFrame):
@@ -19,7 +18,6 @@ class SettingsTab(ctk.CTkScrollableFrame):
         self._section_winrx()
         self._section_outbound()
         self._section_company()
-        self._section_database()
 
         # Save button
         ctk.CTkButton(
@@ -120,17 +118,6 @@ class SettingsTab(ctk.CTkScrollableFrame):
         self._field(f, "Logo (PNG/JPG)", "company_logo",    "",
                     browse="file", row=5)
 
-    def _section_database(self) -> None:
-        self._header("DATABASE  (doctor lookup)")
-        f = self._card()
-        self._field(f, "SQL Server",     "db_server", r"SERVERNAME\SQLEXPRESS", row=0)
-        self._field(f, "Database Name",  "db_name",   "winrxdata",               row=1)
-
-        ctk.CTkButton(
-            f, text="Test Connection", width=130,
-            fg_color="transparent", border_width=1,
-            command=self._test_db,
-        ).grid(row=2, column=1, padx=(0, 10), pady=(4, 10), sticky="w")
 
     # ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -222,12 +209,3 @@ class SettingsTab(ctk.CTkScrollableFrame):
                 command=lambda n=p: _select(n),
             ).pack(fill="x", pady=3)
 
-    def _test_db(self) -> None:
-        # Grab current values without saving
-        server = self._vars.get("db_server", ctk.StringVar()).get()
-        db = self._vars.get("db_name", ctk.StringVar()).get()
-        ok, msg = winrx_db.test_connection(server, db)
-        if ok:
-            messagebox.showinfo("Connection OK", msg)
-        else:
-            messagebox.showerror("Connection Failed", msg)

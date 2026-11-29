@@ -31,8 +31,6 @@ a = Analysis(
         "win32print",
         "win32process",
         "pywintypes",
-        # database
-        "pyodbc",
         # tray
         "pystray",
         "pystray._win32",

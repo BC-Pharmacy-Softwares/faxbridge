@@ -2,11 +2,7 @@
 
 Docs: https://www.srfax.com/srf-apis/
 Endpoint: POST https://www.srfax.com/SRF_SecWebSvc.php
-
-Credentials can come from:
-  a) FaxBridge config (access_id / access_pwd set in Settings)
-  b) WinRx SRFAX table (SRFAXSETTING1=access_id, SRFAXSETTING2=access_pwd,
-     SRFAXSETTING3=caller_id/sender_fax) — read-only via pyodbc
+Credentials are configured in Settings → Outbound.
 """
 import base64
 import json
@@ -26,40 +22,6 @@ logger = logging.getLogger(__name__)
 
 SRFAX_ENDPOINT = "https://www.srfax.com/SRF_SecWebSvc.php"
 SRFAX_RETRIES = 2
-
-
-# ── Credential helper ────────────────────────────────────────────────────────
-
-def load_credentials_from_winrx(server: str, db: str) -> dict:
-    """Read SRFax credentials from the WinRx SRFAX table.
-
-    Returns {"access_id", "access_pwd", "caller_id"} or empty dict on failure.
-    """
-    try:
-        import pyodbc
-    except ImportError:
-        return {}
-
-    try:
-        conn_str = (
-            "DRIVER={ODBC Driver 17 for SQL Server};"
-            f"SERVER={server};DATABASE={db};Trusted_Connection=yes;"
-        )
-        with pyodbc.connect(conn_str, timeout=5) as conn:
-            cur = conn.cursor()
-            cur.execute(
-                "SELECT TOP 1 SRFAXSETTING1, SRFAXSETTING2, SRFAXSETTING3 FROM SRFAX"
-            )
-            row = cur.fetchone()
-            if row:
-                return {
-                    "access_id":  (row[0] or "").strip(),
-                    "access_pwd": (row[1] or "").strip(),
-                    "caller_id":  (row[2] or "").strip(),
-                }
-    except Exception as e:
-        logger.warning("Could not read SRFax credentials from WinRx: %s", e)
-    return {}
 
 
 # ── Low-level API call ───────────────────────────────────────────────────────
@@ -228,17 +190,9 @@ class SRFaxSender:
             if not files_to_send:
                 raise ValueError("Nothing to send — enable cover page or attach a document.")
 
-            # Resolve credentials: config first, then WinRx SRFAX table
             access_id  = self.config.srfax_access_id
             access_pwd = self.config.srfax_access_pwd
             caller_id  = self.config.srfax_caller_id
-
-            if not access_id and self.config.db_server:
-                creds = load_credentials_from_winrx(
-                    self.config.db_server, self.config.db_name)
-                access_id  = creds.get("access_id", "")
-                access_pwd = creds.get("access_pwd", "")
-                caller_id  = caller_id or creds.get("caller_id", "")
 
             ok, msg = send_fax(
                 access_id=access_id,
