@@ -297,9 +297,10 @@ def fill_dialog(fax_number: str, timeout: int = DEFAULT_TIMEOUT) -> bool:
             f"'{DIALOG_TITLE}' dialog did not appear within {timeout} seconds"
         )
 
-    time.sleep(0.7)
+    # Give the dialog time to fully render before interacting
+    time.sleep(1.5)
     _acquire_focus(hwnd)
-    time.sleep(0.4)
+    time.sleep(0.5)
 
     strategies = [
         ("UIA/comtypes",    lambda: _fill_uia(hwnd, fax_number)),
@@ -483,6 +484,7 @@ def _fill_uiautomation_pkg(hwnd: int, fax_number: str) -> bool:
             edit = None
 
         if edit:
+
             edit.SetFocus()
             time.sleep(0.1)
             # Clear existing content, then type the number
@@ -491,12 +493,12 @@ def _fill_uiautomation_pkg(hwnd: int, fax_number: str) -> bool:
             edit.SendKeys(digits, waitTime=0.05)
             logger.debug("uiautomation: typed number into EditControl")
         else:
-            # Click the number input field (top-left ~15%, 10% of dialog)
+            # Number input field: x≈19%, y≈37% of dialog (measured from screenshot)
             rect = win_ctrl.BoundingRectangle
             w = rect.right - rect.left
             h = rect.bottom - rect.top
-            field_x = rect.left + int(w * 0.15)
-            field_y = rect.top + int(h * 0.10)
+            field_x = rect.left + int(w * 0.19)
+            field_y = rect.top + int(h * 0.37)
             _mouse_click(field_x, field_y)
             time.sleep(0.25)
             auto.SendKeys("{Ctrl}a", waitTime=0)
@@ -573,12 +575,12 @@ def _fill_pywinauto(fax_number: str) -> bool:
             edit.type_keys(digits, with_spaces=True, pause=0.05)
             logger.debug("pywinauto: typed into Edit control")
         except Exception:
-            # Click the number field at ~(15%, 10%) of dialog and type
+            # Number input field: x≈19%, y≈37% of dialog (measured from screenshot)
             rect = dlg.rectangle()
             w = rect.width()
             h = rect.height()
-            field_x = int(w * 0.15)
-            field_y = int(h * 0.10)
+            field_x = int(w * 0.19)
+            field_y = int(h * 0.37)
             dlg.click_input(coords=(field_x, field_y))
             time.sleep(0.2)
             dlg.type_keys("^a", pause=0)
@@ -728,33 +730,37 @@ def _fill_sendinput(hwnd: int, fax_number: str) -> bool:
     w = rect[2] - rect[0]
     h = rect[3] - rect[1]
 
-    # Click the number input field (white box, top-left of dialog)
-    field_x = rect[0] + int(w * 0.15)
-    field_y = rect[1] + int(h * 0.10)
+    # Number input field: white text box left of the backspace arrow.
+    # Measured from Brother PC-FAX v3.2 screenshot: x≈19%, y≈37% of dialog.
+    field_x = rect[0] + int(w * 0.19)
+    field_y = rect[1] + int(h * 0.37)
     _mouse_click_sendinput(field_x, field_y)
-    time.sleep(0.3)
+    time.sleep(0.25)
+    # Double-click to ensure the field is active and all text selected
+    _mouse_click_sendinput(field_x, field_y)
+    time.sleep(0.2)
 
     # Select-all + delete to clear any existing content
     _sendinput_ctrl_a()
-    time.sleep(0.05)
+    time.sleep(0.08)
     _sendinput_vk(_VK_DELETE)
-    time.sleep(0.05)
+    time.sleep(0.08)
 
     # Inject each digit as a Unicode character
     digits = "".join(ch for ch in fax_number if ch.isdigit() or ch in "+#-")
     for ch in digits:
         _sendinput_unicode(ch)
-        time.sleep(0.07)
+        time.sleep(0.08)
 
-    logger.debug("SendInput: injected %d chars", len(digits))
-    time.sleep(0.3)
+    logger.debug("SendInput: injected %d chars into field at (%.0f%%, 37%%)", len(digits), 19)
+    time.sleep(0.4)
 
-    # Click "Add Send Address" — coordinate fallback because BM_CLICK is ignored
-    _click_button_coords(hwnd, (0.18, 0.52))
-    time.sleep(0.5)
+    # Click "Add Send Address" — x≈17%, y≈50% of dialog
+    _click_button_coords(hwnd, (0.17, 0.50))
+    time.sleep(0.6)
 
-    # Click "Start"
-    _click_button_coords(hwnd, (0.80, 0.88))
+    # Click "Start" (green button, bottom-right) — x≈90%, y≈89%
+    _click_button_coords(hwnd, (0.90, 0.89))
     return True
 
 
@@ -825,28 +831,30 @@ def _fill_keypad_coords(hwnd: int, fax_number: str) -> bool:
         rect = win32gui.GetWindowRect(hwnd)
         w = rect[2] - rect[0]
         h = rect[3] - rect[1]
-        # Keypad layout fractions (measured from Brother PC-FAX v3.2 default size)
+        # Keypad layout fractions measured from Brother PC-FAX v3.2 screenshot.
+        # Columns: left≈37%, mid≈48%, right≈58%
+        # Rows:    row1≈68%, row2≈79%, row3≈90%, row4≈98%
         kp = {
-            '1': (0.33, 0.74), '2': (0.44, 0.74), '3': (0.55, 0.74),
-            '4': (0.33, 0.82), '5': (0.44, 0.82), '6': (0.55, 0.82),
-            '7': (0.33, 0.90), '8': (0.44, 0.90), '9': (0.55, 0.90),
-            '0': (0.44, 0.97),
+            '1': (0.37, 0.68), '2': (0.48, 0.68), '3': (0.58, 0.68),
+            '4': (0.37, 0.79), '5': (0.48, 0.79), '6': (0.58, 0.79),
+            '7': (0.37, 0.90), '8': (0.48, 0.90), '9': (0.58, 0.90),
+            '*': (0.37, 0.98), '0': (0.48, 0.98), '#': (0.58, 0.98),
         }
         for ch in digits:
             if ch in kp:
                 px, py = kp[ch]
                 _mouse_click(rect[0] + int(w * px), rect[1] + int(h * py))
-                time.sleep(0.09)
+                time.sleep(0.12)
         logger.debug("keypad coords: entered number via coordinate clicks")
 
     time.sleep(0.4)
 
-    # Click "Add Send Address"
-    _click_button(hwnd, ["add send address", "add send", "add address"], (0.18, 0.52))
-    time.sleep(0.5)
+    # Click "Add Send Address" (large button left panel, x≈17%, y≈50%)
+    _click_button(hwnd, ["add send address", "add send", "add address"], (0.17, 0.50))
+    time.sleep(0.6)
 
-    # Click "Start"
-    _click_button(hwnd, ["start"], (0.80, 0.88))
+    # Click "Start" (green button, bottom-right, x≈90%, y≈89%)
+    _click_button(hwnd, ["start"], (0.90, 0.89))
     return True
 
 

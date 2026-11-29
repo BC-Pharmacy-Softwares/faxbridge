@@ -255,30 +255,6 @@ class FaxBridgeApp(ctk.CTk):
         self.inbound_tab.set_watching(False)
         logger.info("Stopped watching")
 
-    def _confirm_fax_job(self, job) -> "str | None":
-        """Called from the monitor thread; blocks until the user confirms or cancels."""
-        import threading
-        result: list = [None]
-        done = threading.Event()
-
-        def _show():
-            from ui.dialogs.confirm_fax import ConfirmFaxDialog
-            # Bring the app window to the front so the dialog is visible
-            try:
-                self.deiconify()
-                self.lift()
-                self.focus_force()
-            except Exception:
-                pass
-            dlg = ConfirmFaxDialog(self, job)
-            self.wait_window(dlg)
-            result[0] = dlg.result
-            done.set()
-
-        self.after(0, _show)
-        done.wait(timeout=300)  # 5-minute user timeout
-        return result[0]
-
     def _start_winrx_monitor(self) -> None:
         folder = getattr(self.config, "outgoing_fax_folder", "")
         if not folder:
@@ -290,7 +266,6 @@ class FaxBridgeApp(ctk.CTk):
             config=self.config,
             on_sent=lambda job: self.after(0, self.winrx_tab.add_sent, job),
             on_failed=lambda job, err: self.after(0, self.winrx_tab.add_failed, job, err),
-            confirm_cb=self._confirm_fax_job,
         )
         self._winrx_monitor.start()
         self.winrx_tab.set_running(True, folder)
