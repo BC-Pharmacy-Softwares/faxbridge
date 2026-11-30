@@ -302,15 +302,21 @@ def fill_dialog(fax_number: str, timeout: int = DEFAULT_TIMEOUT) -> bool:
     _acquire_focus(hwnd)
     time.sleep(0.5)
 
+    # Always dump child window tree first — appears in faxbridge.log and helps
+    # diagnose which controls Brother exposes on this machine.
+    _dump_children(hwnd)
+
     strategies = [
-        ("UIA/comtypes",    lambda: _fill_uia(hwnd, fax_number)),
-        ("uiautomation",    lambda: _fill_uiautomation_pkg(hwnd, fax_number)),
-        ("pywinauto",       lambda: _fill_pywinauto(fax_number)),
-        # Keypad coordinate clicks before SendInput keyboard: Brother's custom
-        # owner-draw input field ignores keyboard events; physical button clicks
-        # on the on-screen keypad are the only reliable way to enter the number.
-        ("keypad coords",   lambda: _fill_keypad_coords(hwnd, fax_number)),
-        ("SendInput",       lambda: _fill_sendinput(hwnd, fax_number)),
+        ("UIA/comtypes",      lambda: _fill_uia(hwnd, fax_number)),
+        ("uiautomation",      lambda: _fill_uiautomation_pkg(hwnd, fax_number)),
+        ("pywinauto",         lambda: _fill_pywinauto(fax_number)),
+        # Position-based HWND: finds each keypad button by where it sits inside
+        # the dialog rect, then clicks it via WM_LBUTTONDOWN/UP — no screen
+        # coordinates, no DPI sensitivity.
+        ("keypad HWND",       lambda: _fill_keypad_hwnd(hwnd, fax_number)),
+        # Coordinate fallback for when Brother exposes no child HWNDs at all.
+        ("keypad coords",     lambda: _fill_keypad_coords(hwnd, fax_number)),
+        ("SendInput",         lambda: _fill_sendinput(hwnd, fax_number)),
     ]
     for name, fn in strategies:
         try:
@@ -789,6 +795,179 @@ def _mouse_click_sendinput(x: int, y: int) -> None:
     inputs[2]._input.mi.dx = abs_x
     inputs[2]._input.mi.dy = abs_y
     ctypes.windll.user32.SendInput(3, inputs, ctypes.sizeof(_INPUT))
+
+
+# ── Diagnostic helper ────────────────────────────────────────────────────────
+
+def _dump_children(hwnd: int) -> None:
+    """Log every child window of *hwnd* — class, text, and dialog-relative pos.
+
+    Output goes to faxbridge.log at DEBUG level.  Read the log after a failed
+    send to understand exactly what controls Brother exposes on this machine.
+    """
+    if not IS_WINDOWS:
+        return
+    try:
+        dr = win32gui.GetWindowRect(hwnd)
+        dw = dr[2] - dr[0] or 1
+        dh = dr[3] - dr[1] or 1
+
+        rows: list[str] = []
+
+        def _enum(child, _):
+            try:
+                cr = win32gui.GetWindowRect(child)
+                rx = (cr[0] - dr[0]) / dw
+                ry = (cr[1] - dr[1]) / dh
+                rw = (cr[2] - cr[0]) / dw
+                rh = (cr[3] - cr[1]) / dh
+                cls = win32gui.GetClassName(child)
+                txt = win32gui.GetWindowText(child)[:40]
+                rows.append(
+                    f"  hwnd={child:08x} x={rx:.2f} y={ry:.2f} "
+                    f"w={rw:.2f} h={rh:.2f} cls={cls!r} txt={txt!r}"
+                )
+            except Exception:
+                pass
+
+        win32gui.EnumChildWindows(hwnd, _enum, None)
+        logger.debug("Brother dialog child windows (%d total):", len(rows))
+        for r in rows:
+            logger.debug(r)
+    except Exception as exc:
+        logger.debug("_dump_children: %s", exc)
+
+
+# ── Strategy 4b: position-based HWND keypad clicks ───────────────────────────
+
+# Keypad grid boundaries as fractions of the dialog's width/height.
+# Row 0 = "1 2 3", row 1 = "4 5 6", row 2 = "7 8 9", row 3 = "* 0 #".
+# Col 0 = left, col 1 = middle, col 2 = right.
+# These are intentionally wide so small rendering differences still match.
+_KP_ROW_BOUNDS = [(0.60, 0.76), (0.74, 0.86), (0.84, 0.95), (0.93, 1.01)]
+_KP_COL_BOUNDS = [(0.28, 0.43), (0.41, 0.56), (0.54, 0.67)]
+_KP_GRID = {
+    (0, 0): '1', (0, 1): '2', (0, 2): '3',
+    (1, 0): '4', (1, 1): '5', (1, 2): '6',
+    (2, 0): '7', (2, 1): '8', (2, 2): '9',
+    (3, 0): '*', (3, 1): '0', (3, 2): '#',
+}
+
+# "Add Send Address" and "Start" button regions (x, y fractions of dialog)
+_BTN_ADD_REGION  = (0.00, 0.44, 0.36, 0.65)   # x0, y0, x1, y1
+_BTN_START_REGION = (0.70, 0.84, 1.00, 1.00)
+
+
+def _fill_keypad_hwnd(hwnd: int, fax_number: str) -> bool:
+    """Find keypad buttons by geometry and click them via WM_LBUTTONDOWN/UP.
+
+    This strategy never uses screen coordinates.  It maps each child window
+    to a keypad cell using its centre position relative to the dialog rect,
+    then sends mouse messages directly to those child HWNDs.  Immune to DPI
+    scaling, window position, and display resolution.
+    """
+    if not IS_WINDOWS:
+        return False
+
+    digits = [ch for ch in fax_number if ch.isdigit()]
+    if not digits:
+        return False
+
+    dr = win32gui.GetWindowRect(hwnd)
+    dw = dr[2] - dr[0] or 1
+    dh = dr[3] - dr[1] or 1
+
+    digit_hwnds: dict[str, int] = {}
+    add_send_hwnd: int = 0
+    start_hwnd: int = 0
+
+    def _classify(child, _):
+        nonlocal add_send_hwnd, start_hwnd
+        try:
+            cr = win32gui.GetWindowRect(child)
+            # Centre of this child as a fraction of the dialog
+            cx = ((cr[0] + cr[2]) / 2 - dr[0]) / dw
+            cy = ((cr[1] + cr[3]) / 2 - dr[1]) / dh
+
+            # Check keypad grid
+            for ri, (ry0, ry1) in enumerate(_KP_ROW_BOUNDS):
+                if not (ry0 <= cy <= ry1):
+                    continue
+                for ci, (rx0, rx1) in enumerate(_KP_COL_BOUNDS):
+                    if rx0 <= cx <= rx1:
+                        digit = _KP_GRID.get((ri, ci))
+                        if digit and digit not in digit_hwnds:
+                            digit_hwnds[digit] = child
+                            return
+
+            # Check "Add Send Address" button region
+            x0, y0, x1, y1 = _BTN_ADD_REGION
+            if x0 <= cx <= x1 and y0 <= cy <= y1 and not add_send_hwnd:
+                txt = win32gui.GetWindowText(child).lower()
+                if "add" in txt or not txt:   # owner-drawn: no text
+                    add_send_hwnd = child
+
+            # Check "Start" button region
+            x0, y0, x1, y1 = _BTN_START_REGION
+            if x0 <= cx <= x1 and y0 <= cy <= y1 and not start_hwnd:
+                txt = win32gui.GetWindowText(child).lower()
+                if "start" in txt or not txt:
+                    start_hwnd = child
+        except Exception:
+            pass
+
+    try:
+        win32gui.EnumChildWindows(hwnd, _classify, None)
+    except Exception:
+        pass
+
+    logger.debug(
+        "keypad HWND: found %d digit buttons, add=%s start=%s",
+        len(digit_hwnds), hex(add_send_hwnd) if add_send_hwnd else "none",
+        hex(start_hwnd) if start_hwnd else "none",
+    )
+
+    if len(digit_hwnds) < 5:
+        # Not enough buttons found — coordinate fallback will handle it
+        return False
+
+    for ch in digits:
+        if ch in digit_hwnds:
+            _click_child_hwnd(digit_hwnds[ch])
+            time.sleep(0.12)
+
+    time.sleep(0.4)
+
+    if add_send_hwnd:
+        _click_child_hwnd(add_send_hwnd)
+        logger.debug("keypad HWND: clicked Add Send Address via HWND")
+    else:
+        _click_button_coords(hwnd, (0.17, 0.57))
+        logger.debug("keypad HWND: Add Send Address not found — used coordinates")
+    time.sleep(0.6)
+
+    if start_hwnd:
+        _click_child_hwnd(start_hwnd)
+        logger.debug("keypad HWND: clicked Start via HWND")
+    else:
+        _click_button_coords(hwnd, (0.87, 0.91))
+        logger.debug("keypad HWND: Start not found — used coordinates")
+
+    return True
+
+
+def _click_child_hwnd(child: int) -> None:
+    """Send WM_LBUTTONDOWN + WM_LBUTTONUP to a child window's centre."""
+    try:
+        cr = win32gui.GetClientRect(child)
+        cx = (cr[2] - cr[0]) // 2
+        cy = (cr[3] - cr[1]) // 2
+        lparam = (cy << 16) | (cx & 0xFFFF)
+        win32gui.PostMessage(child, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, lparam)
+        time.sleep(0.05)
+        win32gui.PostMessage(child, win32con.WM_LBUTTONUP, 0, lparam)
+    except Exception as exc:
+        logger.debug("_click_child_hwnd(%08x): %s", child, exc)
 
 
 # ── Strategy 5: keypad coordinate clicks (original, always available) ─────────
