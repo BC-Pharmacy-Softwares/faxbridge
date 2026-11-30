@@ -306,8 +306,11 @@ def fill_dialog(fax_number: str, timeout: int = DEFAULT_TIMEOUT) -> bool:
         ("UIA/comtypes",    lambda: _fill_uia(hwnd, fax_number)),
         ("uiautomation",    lambda: _fill_uiautomation_pkg(hwnd, fax_number)),
         ("pywinauto",       lambda: _fill_pywinauto(fax_number)),
-        ("SendInput",       lambda: _fill_sendinput(hwnd, fax_number)),
+        # Keypad coordinate clicks before SendInput keyboard: Brother's custom
+        # owner-draw input field ignores keyboard events; physical button clicks
+        # on the on-screen keypad are the only reliable way to enter the number.
         ("keypad coords",   lambda: _fill_keypad_coords(hwnd, fax_number)),
+        ("SendInput",       lambda: _fill_sendinput(hwnd, fax_number)),
     ]
     for name, fn in strategies:
         try:
@@ -401,10 +404,10 @@ def _fill_uia(hwnd: int, fax_number: str) -> bool:
 
     # Click "Add Send Address" button
     _uia_invoke_button(uia, root, ["add send address", "add send", "add address"],
-                       hwnd, (0.18, 0.52))
+                       hwnd, (0.17, 0.57))
     time.sleep(0.5)
     # Click "Start" button
-    _uia_invoke_button(uia, root, ["start"], hwnd, (0.80, 0.88))
+    _uia_invoke_button(uia, root, ["start"], hwnd, (0.87, 0.91))
     return True
 
 
@@ -512,13 +515,13 @@ def _fill_uiautomation_pkg(hwnd: int, fax_number: str) -> bool:
         added = _uia_pkg_click_button(win_ctrl,
                                       ["add send address", "add send", "add address"])
         if not added:
-            _click_button_coords(hwnd, (0.18, 0.52))
+            _click_button_coords(hwnd, (0.17, 0.57))
         time.sleep(0.5)
 
         # Click "Start"
         started = _uia_pkg_click_button(win_ctrl, ["start"])
         if not started:
-            _click_button_coords(hwnd, (0.80, 0.88))
+            _click_button_coords(hwnd, (0.87, 0.91))
 
         return True
     except Exception as exc:
@@ -592,11 +595,11 @@ def _fill_pywinauto(fax_number: str) -> bool:
 
         # Click "Add Send Address"
         _pywinauto_click_button(dlg, ["add send address", "add send", "add address"],
-                                (0.18, 0.52))
+                                (0.17, 0.57))
         time.sleep(0.5)
 
         # Click "Start"
-        _pywinauto_click_button(dlg, ["start"], (0.80, 0.88))
+        _pywinauto_click_button(dlg, ["start"], (0.87, 0.91))
         return True
 
     except Exception as exc:
@@ -755,12 +758,12 @@ def _fill_sendinput(hwnd: int, fax_number: str) -> bool:
     logger.debug("SendInput: injected %d chars into field at (%.0f%%, 37%%)", len(digits), 19)
     time.sleep(0.4)
 
-    # Click "Add Send Address" — x≈17%, y≈50% of dialog
-    _click_button_coords(hwnd, (0.17, 0.50))
+    # Click "Add Send Address" — x≈17%, y≈57% of dialog
+    _click_button_coords(hwnd, (0.17, 0.57))
     time.sleep(0.6)
 
-    # Click "Start" (green button, bottom-right) — x≈90%, y≈89%
-    _click_button_coords(hwnd, (0.90, 0.89))
+    # Click "Start" (green button, bottom-right) — x≈87%, y≈91%
+    _click_button_coords(hwnd, (0.87, 0.91))
     return True
 
 
@@ -843,18 +846,18 @@ def _fill_keypad_coords(hwnd: int, fax_number: str) -> bool:
         for ch in digits:
             if ch in kp:
                 px, py = kp[ch]
-                _mouse_click(rect[0] + int(w * px), rect[1] + int(h * py))
-                time.sleep(0.12)
+                _mouse_click_sendinput(rect[0] + int(w * px), rect[1] + int(h * py))
+                time.sleep(0.15)
         logger.debug("keypad coords: entered number via coordinate clicks")
 
     time.sleep(0.4)
 
-    # Click "Add Send Address" (large button left panel, x≈17%, y≈50%)
-    _click_button(hwnd, ["add send address", "add send", "add address"], (0.17, 0.50))
+    # Click "Add Send Address" (large button left panel, x≈17%, y≈57%)
+    _click_button_sendinput(hwnd, ["add send address", "add send", "add address"], (0.17, 0.57))
     time.sleep(0.6)
 
-    # Click "Start" (green button, bottom-right, x≈90%, y≈89%)
-    _click_button(hwnd, ["start"], (0.90, 0.89))
+    # Click "Start" (green button, bottom-right, x≈87%, y≈91%)
+    _click_button_sendinput(hwnd, ["start"], (0.87, 0.91))
     return True
 
 
@@ -955,8 +958,31 @@ def _click_button_coords(parent_hwnd: int, fallback_pct: tuple) -> None:
     h = rect[3] - rect[1]
     x = rect[0] + int(w * fallback_pct[0])
     y = rect[1] + int(h * fallback_pct[1])
-    _mouse_click(x, y)
+    _mouse_click_sendinput(x, y)
     logger.debug("_click_button_coords: clicked at (%d, %d)", x, y)
+
+
+def _click_button_sendinput(parent_hwnd: int, texts: list, fallback_pct: tuple) -> None:
+    """Click a child button by text match, falling back to a SendInput % coordinate."""
+    result: list[int] = []
+
+    def _enum(hwnd, _):
+        if not result:
+            txt = win32gui.GetWindowText(hwnd).strip().lower()
+            if any(t in txt for t in texts):
+                result.append(hwnd)
+
+    try:
+        win32gui.EnumChildWindows(parent_hwnd, _enum, None)
+    except Exception:
+        pass
+
+    if result:
+        win32gui.SendMessage(result[0], win32con.BM_CLICK, 0, 0)
+        logger.debug("_click_button_sendinput: BM_CLICK on '%s'", texts[0])
+        return
+
+    _click_button_coords(parent_hwnd, fallback_pct)
 
 
 def _mouse_click(x: int, y: int) -> None:
