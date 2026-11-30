@@ -9,11 +9,14 @@ from ui.tabs.inbound_tab import InboundTab
 from ui.tabs.outbound_tab import OutboundTab
 from ui.tabs.settings_tab import SettingsTab
 from ui.tabs.winrx_tab import WinRxTab
+from ui.tabs.fax_inbox_tab import FaxInboxTab
+from ui.tabs.send_log_tab import SendLogTab
 from inbound.watcher import FaxWatcher
 from inbound.copier import FaxCopier
 from outbound.sender import FaxSender
 from outbound.srfax import SRFaxSender
 from outbound.winrx_monitor import WinRxMonitor
+from outbound.status_poller import StatusPoller
 import updater
 from version import __version__ as APP_VERSION
 
@@ -46,6 +49,7 @@ class FaxBridgeApp(ctk.CTk):
         self._copier: FaxCopier | None = None
         self._winrx_monitor: WinRxMonitor | None = None
         self._sender = self._make_sender()
+        self._status_poller: StatusPoller | None = None
 
         self._build()
 
@@ -63,6 +67,10 @@ class FaxBridgeApp(ctk.CTk):
             and getattr(config, "auto_monitor_outgoing", True)
         ):
             self.after(800, self._start_winrx_monitor)
+
+        # Start SRFax status poller
+        if config.outbound_method == "srfax":
+            self.after(1000, self._start_status_poller)
 
         # Check for updates after 3 s (non-blocking)
         self.after(3000, self._check_update)
@@ -154,8 +162,15 @@ class FaxBridgeApp(ctk.CTk):
         self.tabs = ctk.CTkTabview(self)
         self.tabs.pack(fill="both", expand=True, padx=12, pady=12)
 
-        for name in ("Inbound", "WinRx Outgoing", "Send Fax", "Settings"):
+        for name in ("Fax Inbox", "Inbound", "WinRx Outgoing",
+                      "Send Fax", "Send Log", "Settings"):
             self.tabs.add(name)
+
+        self.fax_inbox_tab = FaxInboxTab(
+            self.tabs.tab("Fax Inbox"),
+            self.config,
+        )
+        self.fax_inbox_tab.pack(fill="both", expand=True)
 
         self.inbound_tab = InboundTab(
             self.tabs.tab("Inbound"),
@@ -180,6 +195,12 @@ class FaxBridgeApp(ctk.CTk):
             self._sender,
         )
         self.outbound_tab.pack(fill="both", expand=True)
+
+        self.send_log_tab = SendLogTab(
+            self.tabs.tab("Send Log"),
+            self.config,
+        )
+        self.send_log_tab.pack(fill="both", expand=True)
 
         self.settings_tab = SettingsTab(
             self.tabs.tab("Settings"),
@@ -279,8 +300,41 @@ class FaxBridgeApp(ctk.CTk):
 
     def _make_sender(self):
         if self.config.outbound_method == "srfax":
-            return SRFaxSender(self.config)
+            sender = SRFaxSender(self.config)
+            # Patch send() to track the queue ID in the status poller
+            _orig_send = sender.send
+
+            def _patched_send(to_name, to_fax, **kwargs):
+                on_done_orig = kwargs.pop("on_done", None)
+
+                def _on_done(ok, msg):
+                    if ok and self._status_poller:
+                        # msg is "Queued (ID <id>)" — extract the ID
+                        import re
+                        m = re.search(r"ID\s+(\S+)", msg)
+                        if m:
+                            self._status_poller.track(m.group(1))
+                    if on_done_orig:
+                        on_done_orig(ok, msg)
+
+                _orig_send(to_name, to_fax, on_done=_on_done, **kwargs)
+
+            sender.send = _patched_send
+            return sender
+        if self.config.outbound_method == "modem":
+            from outbound.modem import ModemSender
+            return ModemSender(self.config)
         return FaxSender(self.config)
+
+    def _start_status_poller(self) -> None:
+        if self._status_poller:
+            self._status_poller.stop()
+        self._status_poller = StatusPoller(
+            self.config,
+            on_status=lambda sid, st: self.after(
+                0, self.send_log_tab.update_srfax_status, sid, st),
+        )
+        self._status_poller.start()
 
     def _on_settings_saved(self) -> None:
         self._sender = self._make_sender()
@@ -289,6 +343,12 @@ class FaxBridgeApp(ctk.CTk):
             self._start_watching()
         if self._winrx_monitor and self._winrx_monitor.is_running:
             self._start_winrx_monitor()
+        # Start or stop status poller depending on current outbound method
+        if self.config.outbound_method == "srfax":
+            self._start_status_poller()
+        elif self._status_poller:
+            self._status_poller.stop()
+            self._status_poller = None
 
     # ── Update check ─────────────────────────────────────────────────────────
 

@@ -38,6 +38,13 @@ class Config:
     outgoing_fax_folder: str = r"D:\WinRX\pdf\FAXES\Outgoing Fax"
     auto_monitor_outgoing: bool = True
 
+    # WinRx SQL Server connection
+    sql_server:   str = r"localhost\SQLEXPRESS"
+    sql_database: str = "winrxdata"
+
+    # Modem (Windows Fax Service / FaxComEx)
+    modem_fax_device_name: str = ""    # fragment of device name shown in Windows Fax and Scan
+
     # Brother device (EWS web interface)
     brother_ip: str = ""
     brother_admin_pwd: str = ""

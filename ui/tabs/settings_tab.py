@@ -19,6 +19,7 @@ class SettingsTab(ctk.CTkScrollableFrame):
         self._section_inbound()
         self._section_winrx()
         self._section_outbound()
+        self._section_modem()
         self._section_brother()
         self._section_company()
 
@@ -59,17 +60,21 @@ class SettingsTab(ctk.CTkScrollableFrame):
         ).grid(row=3, column=0, columnspan=3, padx=10, pady=(4, 10), sticky="w")
 
     def _section_winrx(self) -> None:
-        self._header("WINRX OUTGOING  (network fax jobs)")
+        self._header("WINRX  (SQL Server + outgoing fax jobs)")
         f = self._card()
+        self._field(f, "SQL Server", "sql_server",
+                    r"SERVERNAME\SQLEXPRESS", row=0)
+        self._field(f, "Database", "sql_database",
+                    "winrxdata", row=1)
         self._field(f, "Outgoing Fax Jobs Folder", "outgoing_fax_folder",
-                    r"D:\WinRX\pdf\FAXES\Outgoing Fax", browse="folder", row=0)
+                    r"D:\WinRX\pdf\FAXES\Outgoing Fax", browse="folder", row=2)
 
         self._vars["auto_monitor_outgoing"] = ctk.BooleanVar(
             value=getattr(self.config, "auto_monitor_outgoing", True))
         ctk.CTkCheckBox(
             f, text="Auto-start monitoring on launch",
             variable=self._vars["auto_monitor_outgoing"],
-        ).grid(row=1, column=0, columnspan=3, padx=10, pady=(4, 10), sticky="w")
+        ).grid(row=3, column=0, columnspan=3, padx=10, pady=(4, 10), sticky="w")
 
     def _section_outbound(self) -> None:
         self._header("OUTBOUND")
@@ -82,14 +87,14 @@ class SettingsTab(ctk.CTkScrollableFrame):
             value=getattr(self.config, "outbound_method", "brother"))
         method_menu = ctk.CTkOptionMenu(
             f, variable=self._vars["outbound_method"],
-            values=["brother", "winfax", "srfax"],
+            values=["brother", "winfax", "modem", "srfax"],
             width=200,
         )
         method_menu.grid(row=0, column=1, padx=(0, 10), pady=7, sticky="w")
 
         ctk.CTkLabel(
             f,
-            text="brother = Brother PC-FAX  •  winfax = Windows Fax & Scan (Canon, modem, etc.)  •  srfax = Internet Fax",
+            text="brother = Brother PC-FAX  •  winfax = Windows Fax & Scan  •  modem = PCI/COM modem (FaxComEx)  •  srfax = Internet Fax",
             font=("", 10), text_color="gray", anchor="w",
         ).grid(row=1, column=0, columnspan=3, padx=10, pady=(0, 4), sticky="w")
 
@@ -121,6 +126,75 @@ class SettingsTab(ctk.CTkScrollableFrame):
         self._field(f, "SRFax Access ID",    "srfax_access_id",  "", row=6)
         self._field(f, "SRFax Password",     "srfax_access_pwd", "", row=7)
         self._field(f, "Caller ID (fax #)",  "srfax_caller_id",  "17805550101", row=8)
+
+    def _section_modem(self) -> None:
+        self._header("MODEM  (PCI/COM modem via Windows Fax Service)")
+        f = self._card()
+
+        # Device name
+        ctk.CTkLabel(f, text="Fax Device Name", width=170, anchor="w").grid(
+            row=0, column=0, padx=(10, 4), pady=7, sticky="w")
+        self._vars["modem_fax_device_name"] = ctk.StringVar(
+            value=getattr(self.config, "modem_fax_device_name", ""))
+        ctk.CTkEntry(
+            f, textvariable=self._vars["modem_fax_device_name"],
+            placeholder_text="e.g. CX11252  (leave blank for auto)",
+        ).grid(row=0, column=1, padx=(0, 6), pady=7, sticky="ew")
+
+        # Detect button
+        ctk.CTkButton(f, text="Detect…", width=70,
+                      command=self._detect_fax_devices).grid(
+            row=0, column=2, padx=(0, 10), pady=7)
+
+        ctk.CTkLabel(
+            f,
+            text="Enter a fragment of the modem name as shown in Windows Fax and Scan → Fax Settings.\n"
+                 "Leave blank to use whichever device Windows picks first.\n"
+                 "Requires Windows Fax Service (fxssvc) to be running.",
+            font=("", 10), text_color="gray", anchor="w", justify="left",
+        ).grid(row=1, column=0, columnspan=3, padx=10, pady=(0, 10), sticky="w")
+
+    def _detect_fax_devices(self) -> None:
+        from tkinter import messagebox
+        try:
+            from outbound.modem import list_fax_devices
+            devices = list_fax_devices()
+        except Exception as e:
+            messagebox.showerror("Detection Failed", str(e))
+            return
+
+        if not devices:
+            messagebox.showinfo(
+                "No Fax Devices",
+                "No fax devices found.\n\n"
+                "Make sure Windows Fax Service is running and your modem\n"
+                "is configured in Windows Fax and Scan → Tools → Fax Settings.",
+            )
+            return
+
+        dlg = __import__("customtkinter").CTkToplevel(self)
+        dlg.title("Fax Devices")
+        dlg.geometry("440x300")
+        dlg.grab_set()
+
+        __import__("customtkinter").CTkLabel(
+            dlg, text="Select a device:", anchor="w",
+        ).pack(padx=16, pady=(16, 8), anchor="w")
+
+        frame = __import__("customtkinter").CTkScrollableFrame(dlg)
+        frame.pack(fill="both", expand=True, padx=16, pady=(0, 12))
+
+        def _select(name: str) -> None:
+            self._vars["modem_fax_device_name"].set(name)
+            dlg.destroy()
+
+        for d in devices:
+            __import__("customtkinter").CTkButton(
+                frame, text=d, anchor="w", fg_color="transparent",
+                border_width=1, hover_color=("gray85", "gray25"),
+                text_color=("gray10", "gray90"),
+                command=lambda n=d: _select(n),
+            ).pack(fill="x", pady=3)
 
     def _section_brother(self) -> None:
         self._header("BROTHER DEVICE  (web settings — optional)")

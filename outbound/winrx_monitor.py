@@ -203,7 +203,7 @@ class WinRxMonitor:
                 to_fax=job.fax_num,
                 files=files,
                 caller_id=caller_id,
-                subject=job.subject,
+                to_name=job.name,
             )
 
         elif method == "winfax":
@@ -235,6 +235,50 @@ class WinRxMonitor:
             res = getattr(self.config, "fax_resolution", "standard")
             for f in files_to_print:
                 winfax.send(f, job.fax_num, self.config.printer_name, resolution=res)
+
+        elif method == "modem":
+            from outbound.modem import ModemSender
+            sender = ModemSender(self.config)
+            files: list[str] = []
+            if job.coversheet:
+                from outbound.coverpage import generate_cover_page
+                cover = generate_cover_page(
+                    to_name=job.name or job.fax_num,
+                    to_fax=job.fax_num,
+                    from_name=self.config.sender_name or self.config.company_name,
+                    company_name=self.config.company_name,
+                    company_address=self.config.company_address,
+                    company_phone=self.config.company_phone,
+                    company_fax=self.config.company_fax,
+                    re=job.subject,
+                    notes=job.note,
+                    total_pages=1 + (1 if job.doc_path else 0),
+                    logo_path=self.config.company_logo or None,
+                )
+                files.append(cover)
+            if job.doc_path and job.doc_path.exists():
+                files.append(str(job.doc_path))
+
+            if not files:
+                raise ValueError("No document to send")
+
+            # Use the TIFF converter + FaxComEx directly (synchronous for monitor)
+            from outbound.modem import _merge_to_tiff, send_via_faxcomex
+            dpi_map = {"standard": 200, "fine": 300, "superfine": 400}
+            dpi = dpi_map.get(getattr(self.config, "fax_resolution", "standard"), 200)
+            tiff = _merge_to_tiff(files, dpi=dpi)
+            try:
+                ok, msg = send_via_faxcomex(
+                    tiff, job.fax_num, job.name,
+                    device_name=getattr(self.config, "modem_fax_device_name", ""),
+                )
+                if not ok:
+                    raise RuntimeError(msg)
+            finally:
+                try:
+                    import os; os.unlink(tiff)
+                except Exception:
+                    pass
 
         else:  # brother
             from outbound import brother
