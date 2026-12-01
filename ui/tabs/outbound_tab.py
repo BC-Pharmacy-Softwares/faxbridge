@@ -1,7 +1,7 @@
 import customtkinter as ctk
 from tkinter import filedialog, messagebox
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Optional
 
 
 class OutboundTab(ctk.CTkFrame):
@@ -15,79 +15,112 @@ class OutboundTab(ctk.CTkFrame):
     # ── Layout ──────────────────────────────────────────────────────────────
 
     def _build(self) -> None:
+        self.columnconfigure(0, weight=1)
+        self.columnconfigure(1, weight=0)
+        self.rowconfigure(0, weight=1)
+
+        # ── LEFT: form ───────────────────────────────────────────────────────
         left = ctk.CTkFrame(self, fg_color="transparent")
-        left.pack(side="left", fill="both", expand=True, padx=(10, 5), pady=10)
+        left.grid(row=0, column=0, sticky="nsew", padx=(12, 6), pady=12)
+        left.columnconfigure(1, weight=1)
 
-        right = ctk.CTkFrame(self, corner_radius=10, width=240)
-        right.pack(side="right", fill="y", padx=(5, 10), pady=10)
+        row = 0
+
+        # Section header
+        ctk.CTkLabel(
+            left, text="RECIPIENT", font=("Segoe UI", 11, "bold"),
+            anchor="w",
+        ).grid(row=row, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        row += 1
+
+        for label, attr, placeholder in [
+            ("To (Name)",    "_to_name", "Dr. Smith / Clinic Name"),
+            ("Fax Number",   "_fax_num", "780-555-1234"),
+            ("RE / Subject", "_re",      "Prescription renewal request"),
+        ]:
+            ctk.CTkLabel(
+                left, text=label, width=110, anchor="w",
+                font=("Segoe UI", 12),
+            ).grid(row=row, column=0, sticky="w", padx=(0, 8), pady=5)
+            entry = ctk.CTkEntry(left, placeholder_text=placeholder, height=34)
+            entry.grid(row=row, column=1, sticky="ew", pady=5)
+            setattr(self, attr, entry)
+            row += 1
+
+        ctk.CTkLabel(
+            left, text="Message", width=110, anchor="w",
+            font=("Segoe UI", 12),
+        ).grid(row=row, column=0, sticky="nw", padx=(0, 8), pady=(8, 0))
+        self._notes = ctk.CTkTextbox(left, height=180, font=("Segoe UI", 12))
+        self._notes.grid(row=row, column=1, sticky="nsew", pady=(8, 0))
+        left.rowconfigure(row, weight=1)
+
+        # ── RIGHT: options panel ─────────────────────────────────────────────
+        right = ctk.CTkFrame(self, corner_radius=10, width=240,
+                             fg_color=("gray92", "gray17"))
+        right.grid(row=0, column=1, sticky="ns", padx=(6, 12), pady=12)
         right.pack_propagate(False)
+        right.grid_propagate(False)
 
-        # ── LEFT: recipient details ──────────────────────────────────────────
-        ctk.CTkLabel(left, text="RECIPIENT", font=("", 11, "bold")).pack(
-            anchor="w", pady=(0, 6))
+        def _section(text):
+            ctk.CTkLabel(
+                right, text=text, font=("Segoe UI", 11, "bold"), anchor="w",
+            ).pack(anchor="w", padx=14, pady=(14, 6))
 
-        ctk.CTkLabel(left, text="To (Name)", anchor="w").pack(anchor="w")
-        self._to_name = ctk.CTkEntry(left, placeholder_text="Dr. Smith")
-        self._to_name.pack(fill="x", pady=(2, 10))
+        def _divider():
+            ctk.CTkFrame(right, height=1, fg_color=("gray80", "gray30")).pack(
+                fill="x", padx=14, pady=6)
 
-        ctk.CTkLabel(left, text="Fax Number", anchor="w").pack(anchor="w")
-        self._fax_num = ctk.CTkEntry(left, placeholder_text="780-555-1234")
-        self._fax_num.pack(fill="x", pady=(2, 10))
-
-        ctk.CTkLabel(left, text="RE / Subject", anchor="w").pack(anchor="w")
-        self._re = ctk.CTkEntry(left, placeholder_text="Prescription renewal request")
-        self._re.pack(fill="x", pady=(2, 10))
-
-        ctk.CTkLabel(left, text="Notes / Message", anchor="w").pack(anchor="w")
-        self._notes = ctk.CTkTextbox(left, height=200)
-        self._notes.pack(fill="both", expand=True, pady=(2, 0))
-
-        # ── RIGHT: options ───────────────────────────────────────────────────
-        pad = {"padx": 14}
-
-        ctk.CTkLabel(right, text="OPTIONS", font=("", 11, "bold")).pack(
-            anchor="w", pady=(14, 10), **pad)
+        _section("OPTIONS")
 
         self._cover_var = ctk.BooleanVar(value=True)
         ctk.CTkCheckBox(
-            right, text="Include Cover Page", variable=self._cover_var,
-        ).pack(anchor="w", pady=(0, 14), **pad)
+            right, text="Include Cover Page",
+            variable=self._cover_var,
+        ).pack(anchor="w", padx=14, pady=(0, 10))
 
-        ctk.CTkLabel(right, text="Attach Document", anchor="w").pack(
-            anchor="w", **pad)
+        _divider()
+        ctk.CTkLabel(
+            right, text="Attach Document",
+            font=("Segoe UI", 11, "bold"), anchor="w",
+        ).pack(anchor="w", padx=14, pady=(6, 4))
+
         self._attach_lbl = ctk.CTkLabel(
             right, text="No file selected",
             text_color="gray", wraplength=200, anchor="w",
+            font=("Segoe UI", 11),
         )
-        self._attach_lbl.pack(anchor="w", pady=(2, 6), **pad)
+        self._attach_lbl.pack(anchor="w", padx=14, pady=(0, 6))
 
         btn_row = ctk.CTkFrame(right, fg_color="transparent")
-        btn_row.pack(fill="x", pady=(0, 14), **pad)
+        btn_row.pack(fill="x", padx=14, pady=(0, 10))
         ctk.CTkButton(
-            btn_row, text="Browse…", width=90,
+            btn_row, text="Browse…", width=100, height=30,
             command=self._browse,
-        ).pack(side="left", padx=(0, 4))
+        ).pack(side="left", padx=(0, 6))
         ctk.CTkButton(
-            btn_row, text="Clear", width=60,
+            btn_row, text="Clear", width=60, height=30,
             fg_color="transparent", border_width=1,
             command=self._clear_attachment,
         ).pack(side="left")
 
-        # Recent sends
-        ctk.CTkLabel(right, text="Recent Sends", font=("", 10), anchor="w").pack(
-            anchor="w", pady=(8, 2), **pad)
-        self._send_log = ctk.CTkScrollableFrame(right, height=130)
-        self._send_log.pack(fill="x", padx=10)
+        _divider()
+        ctk.CTkLabel(
+            right, text="Recent Sends",
+            font=("Segoe UI", 10), text_color="gray", anchor="w",
+        ).pack(anchor="w", padx=14, pady=(4, 4))
+        self._send_log = ctk.CTkScrollableFrame(right, height=140)
+        self._send_log.pack(fill="x", padx=10, pady=(0, 10))
 
-        # Send button — PharmAid amber gold CTA
+        # Send button
         self._send_btn = ctk.CTkButton(
             right, text="Send Fax", height=44,
-            font=("", 14, "bold"),
+            font=("Segoe UI", 14, "bold"),
             fg_color="#FFB000", hover_color="#E6A000",
             text_color="#1E1625",
             command=self._send,
         )
-        self._send_btn.pack(fill="x", padx=10, pady=(14, 12))
+        self._send_btn.pack(fill="x", padx=10, pady=(4, 14))
 
     # ── Callbacks ────────────────────────────────────────────────────────────
 
@@ -110,9 +143,9 @@ class OutboundTab(ctk.CTkFrame):
 
     def _send(self) -> None:
         to_name = self._to_name.get().strip()
-        to_fax = self._fax_num.get().strip()
-        re = self._re.get().strip()
-        notes = self._notes.get("1.0", "end").strip()
+        to_fax  = self._fax_num.get().strip()
+        re      = self._re.get().strip()
+        notes   = self._notes.get("1.0", "end").strip()
 
         if not to_fax:
             messagebox.showwarning("Missing Info", "Please enter a fax number.")
@@ -129,13 +162,13 @@ class OutboundTab(ctk.CTkFrame):
         def on_done(success: bool, msg: str) -> None:
             self._send_btn.configure(state="normal", text="Send Fax")
             color = "#22C55E" if success else "#EF4444"
-            icon = "✓" if success else "✗"
-            label = ctk.CTkLabel(
+            icon  = "✓" if success else "✗"
+            ctk.CTkLabel(
                 self._send_log,
                 text=f"{icon} {to_name or to_fax}: {msg}",
                 text_color=color, anchor="w", wraplength=200,
-            )
-            label.pack(anchor="w", pady=1)
+                font=("Segoe UI", 10),
+            ).pack(anchor="w", pady=1)
             if not success:
                 messagebox.showerror("Send Failed", msg)
 
@@ -150,7 +183,4 @@ class OutboundTab(ctk.CTkFrame):
         )
 
     def focus_fax_field(self) -> None:
-        """Pre-focus the fax number field (called when tray opens Send Fax)."""
         self._fax_num.focus_set()
-
-
