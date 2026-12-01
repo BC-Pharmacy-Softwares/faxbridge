@@ -88,16 +88,23 @@ class SettingsTab(ctk.CTkScrollableFrame):
             variable=self._vars["ocr_enabled"],
         ).grid(row=0, column=0, columnspan=3, padx=10, pady=(10, 4), sticky="w")
 
+        self._vars["ocr_auto_trigger"] = ctk.BooleanVar(
+            value=getattr(self.config, "ocr_auto_trigger", False))
+        ctk.CTkCheckBox(
+            f, text="Auto-run OCR on every incoming fax  (opens eRx dialog automatically)",
+            variable=self._vars["ocr_auto_trigger"],
+        ).grid(row=1, column=0, columnspan=3, padx=10, pady=(0, 4), sticky="w")
+
         ctk.CTkLabel(
             f,
             text="Uses PyMuPDF for text-layer PDFs (no extra install needed).\n"
                  "Image-only faxes and TIFs require the rapidocr engine below (~30 MB, pure Python).",
             font=("", 10), text_color="gray", anchor="w", justify="left",
-        ).grid(row=1, column=0, columnspan=3, padx=10, pady=(0, 8), sticky="w")
+        ).grid(row=2, column=0, columnspan=3, padx=10, pady=(0, 8), sticky="w")
 
         # ── Engine status + install button ────────────────────────────────────
         status_row = ctk.CTkFrame(f, fg_color="transparent")
-        status_row.grid(row=2, column=0, columnspan=3, padx=10, pady=(0, 4), sticky="ew")
+        status_row.grid(row=3, column=0, columnspan=3, padx=10, pady=(0, 4), sticky="ew")
         status_row.grid_columnconfigure(0, weight=1)
 
         from ocr.engine import ocr_engine_status
@@ -125,7 +132,7 @@ class SettingsTab(ctk.CTkScrollableFrame):
         self._ocr_log = ctk.CTkTextbox(
             f, height=80, font=("Courier New", 9), state="disabled",
         )
-        self._ocr_log.grid(row=3, column=0, columnspan=3,
+        self._ocr_log.grid(row=4, column=0, columnspan=3,
                            padx=10, pady=(0, 6), sticky="ew")
         self._ocr_log.grid_remove()  # hidden initially
 

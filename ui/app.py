@@ -215,13 +215,15 @@ class FaxBridgeApp(ctk.CTk):
     def _make_copier(self) -> FaxCopier:
         def _on_copied(src: str, dest: str) -> None:
             self.after(0, self.inbound_tab.add_log, src, dest, "Pushed")
-            # Insert into WINMAIL_RECEIVED so file appears in Fax Inbox tab,
-            # then auto-refresh the Fax Inbox so the new row appears immediately.
+            # Insert into WINMAIL_RECEIVED, refresh Fax Inbox, and optionally
+            # auto-run OCR and open the eRx review dialog.
             import threading
             def _insert():
                 from db.winrx import insert_received_fax
                 insert_received_fax(self.config, dest)
                 self.after(0, self.fax_inbox_tab.refresh)
+                if getattr(self.config, "ocr_auto_trigger", False):
+                    self._auto_ocr(dest)
             threading.Thread(target=_insert, daemon=True).start()
 
         copier = FaxCopier(
@@ -388,6 +390,32 @@ class FaxBridgeApp(ctk.CTk):
                 0, self.send_log_tab.update_srfax_status, sid, st),
         )
         self._status_poller.start()
+
+    def _auto_ocr(self, file_path: str) -> None:
+        """Run OCR on a newly received fax and open the eRx review dialog.
+        Called from a background thread; schedules UI work on the main thread.
+        """
+        import threading
+        from pathlib import Path as _Path
+
+        def _run():
+            try:
+                from ocr.engine import extract_text
+                from ocr.parser import parse_prescription
+                text, method = extract_text(_Path(file_path))
+                fields = parse_prescription(text)
+                fields.setdefault("note", f"Auto-OCR ({method}): {_Path(file_path).name}")
+                self.after(0, self._open_erx_review, fields, file_path)
+            except Exception as e:
+                logger.warning("Auto-OCR failed for %s: %s", file_path, e)
+
+        threading.Thread(target=_run, daemon=True, name="auto-ocr").start()
+
+    def _open_erx_review(self, fields: dict, fax_path: str) -> None:
+        """Open the eRx review dialog on the main thread and switch to Fax Inbox."""
+        self.tabs.set("Fax Inbox")
+        from ui.dialogs.erx_review import ErxReviewDialog
+        ErxReviewDialog(self, self.config, fields, fax_path=fax_path)
 
     def _on_settings_saved(self) -> None:
         self._sender = self._make_sender()
