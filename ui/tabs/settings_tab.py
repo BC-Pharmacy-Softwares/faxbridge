@@ -258,12 +258,49 @@ class SettingsTab(ctk.CTkScrollableFrame):
         self._ocr_log.configure(state="disabled")
 
         def _run():
+            import shutil
+
             python = _find_python(self)
             if not python:
                 return  # _find_python already logged the error and called _install_done
 
-            cmd = [python, "-m", "pip", "install",
-                   "--upgrade", "rapidocr-onnxruntime"]
+            # Check Python version — onnxruntime has no wheels for 3.13+ yet.
+            # If the found interpreter is too new, try `py -3.12` from the launcher.
+            try:
+                vr = subprocess.run([python, "--version"], capture_output=True, text=True)
+                ver_str = (vr.stdout.strip() or vr.stderr.strip())  # e.g. "Python 3.15.0"
+                parts = ver_str.split()[-1].split(".")
+                major, minor = int(parts[0]), int(parts[1])
+                if major == 3 and minor >= 13:
+                    self.after(0, self._append_log,
+                               f"⚠  {ver_str} detected — trying Python 3.12 for compatibility…")
+                    py_launcher = shutil.which("py")
+                    if py_launcher:
+                        chk = subprocess.run(
+                            [py_launcher, "-3.12", "--version"],
+                            capture_output=True, text=True,
+                        )
+                        if chk.returncode == 0:
+                            python = py_launcher
+                            # Signal the Popen below to use the launcher version flag
+                            python = None  # handled via py312_cmd below
+                            py312_cmd = [py_launcher, "-3.12", "-m", "pip", "install",
+                                         "--upgrade", "rapidocr-onnxruntime"]
+                        else:
+                            self.after(0, self._install_done, False, "version_too_new")
+                            return
+                    else:
+                        self.after(0, self._install_done, False, "version_too_new")
+                        return
+            except Exception:
+                pass
+
+            if python is None:
+                cmd = py312_cmd  # noqa: F821
+            else:
+                cmd = [python, "-m", "pip", "install", "--upgrade", "rapidocr-onnxruntime"]
+
+            log_lines: list[str] = []
             try:
                 proc = subprocess.Popen(
                     cmd,
@@ -272,6 +309,7 @@ class SettingsTab(ctk.CTkScrollableFrame):
                     text=True,
                 )
                 for line in proc.stdout:
+                    log_lines.append(line)
                     self.after(0, self._append_log, line.rstrip())
                 proc.wait()
                 success = proc.returncode == 0
@@ -279,7 +317,14 @@ class SettingsTab(ctk.CTkScrollableFrame):
                 self.after(0, self._append_log, f"ERROR: {e}")
                 success = False
 
-            self.after(0, self._install_done, success)
+            full_log = "".join(log_lines)
+            if not success and (
+                "ResolutionImpossible" in full_log
+                or "No matching distribution" in full_log
+            ):
+                self.after(0, self._install_done, False, "version_too_new")
+            else:
+                self.after(0, self._install_done, success, "")
 
         threading.Thread(target=_run, daemon=True).start()
 
@@ -289,7 +334,7 @@ class SettingsTab(ctk.CTkScrollableFrame):
         self._ocr_log.see("end")
         self._ocr_log.configure(state="disabled")
 
-    def _install_done(self, success: bool) -> None:
+    def _install_done(self, success: bool, fail_reason: str = "") -> None:
         from ocr.engine import ocr_engine_status
         info = ocr_engine_status()
         status_color = "#16A34A" if info["installed"] else "#DC2626"
@@ -310,19 +355,33 @@ class SettingsTab(ctk.CTkScrollableFrame):
         else:
             self._append_log("\n✗  Installation failed — see steps below.")
             import webbrowser as _wb
-            answer = messagebox.askokcancel(
-                "Install Failed — Python Required",
-                "Could not install the OCR engine.\n\n"
-                "Most likely cause: Python is not installed.\n\n"
-                "Steps to fix:\n"
-                "  1. Click OK to open  python.org/downloads\n"
-                "  2. Download Python 3.12 (Latest Stable)\n"
-                "  3. Run the installer — tick 'Add Python to PATH'\n"
-                "  4. Restart FaxBridge\n"
-                "  5. Click 'Install OCR Engine' again\n\n"
-                "Or install manually in a command prompt:\n"
-                "  pip install rapidocr-onnxruntime",
-            )
+            if fail_reason == "version_too_new":
+                answer = messagebox.askokcancel(
+                    "Python Version Too New",
+                    "The OCR engine requires Python 3.12 or earlier.\n\n"
+                    "Python 3.13+ does not yet have compatible onnxruntime wheels.\n\n"
+                    "Steps to fix:\n"
+                    "  1. Click OK to open  python.org/downloads\n"
+                    "  2. Download Python 3.12 (Latest Stable Release)\n"
+                    "  3. Run the installer — tick 'Add Python to PATH'\n"
+                    "  4. Restart FaxBridge\n"
+                    "  5. Click 'Install OCR Engine' again\n\n"
+                    "You can keep your newer Python — 3.12 installs alongside it.",
+                )
+            else:
+                answer = messagebox.askokcancel(
+                    "Install Failed — Python Required",
+                    "Could not install the OCR engine.\n\n"
+                    "Most likely cause: Python is not installed.\n\n"
+                    "Steps to fix:\n"
+                    "  1. Click OK to open  python.org/downloads\n"
+                    "  2. Download Python 3.12 (Latest Stable)\n"
+                    "  3. Run the installer — tick 'Add Python to PATH'\n"
+                    "  4. Restart FaxBridge\n"
+                    "  5. Click 'Install OCR Engine' again\n\n"
+                    "Or install manually in a command prompt:\n"
+                    "  pip install rapidocr-onnxruntime",
+                )
             if answer:
                 _wb.open("https://www.python.org/downloads/")
 
