@@ -154,8 +154,8 @@ class ErxReviewDialog(ctk.CTkToplevel):
 
         def _do_insert():
             from db.erx import insert_fax_erx
-            xid = insert_fax_erx(self.config, result)
-            self.after(0, self._on_done, xid)
+            xid, err = insert_fax_erx(self.config, result)
+            self.after(0, self._on_done, xid, err)
 
         threading.Thread(target=_do_insert, daemon=True).start()
 
@@ -174,7 +174,7 @@ class ErxReviewDialog(ctk.CTkToplevel):
         except Exception as e:
             messagebox.showerror("Save Failed", str(e), parent=self)
 
-    def _on_done(self, xid) -> None:
+    def _on_done(self, xid, err=None) -> None:
         if xid is not None:
             messagebox.showinfo(
                 "eRx Created",
@@ -186,13 +186,14 @@ class ErxReviewDialog(ctk.CTkToplevel):
             self._result = {"xid": xid}
             self.destroy()
         else:
-            messagebox.showerror(
-                "Insert Failed",
-                "Could not insert the eRx into WinRx.\n"
-                "Check the log file for details.\n\n"
-                "Common causes:\n"
+            detail = f"\n\nError detail:\n{err}" if err else (
+                "\n\nCommon causes:\n"
                 "• SQL Server not reachable\n"
                 "• ERX table schema mismatch\n"
-                "• Missing required columns",
+                "• Missing required columns"
+            )
+            messagebox.showerror(
+                "Insert Failed",
+                f"Could not insert the eRx into WinRx.{detail}",
                 parent=self,
             )

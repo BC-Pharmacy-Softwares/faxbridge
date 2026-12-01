@@ -33,7 +33,7 @@ def _erx_columns(config) -> list[str]:
         return []
 
 
-def insert_fax_erx(config, fields: dict) -> Optional[int]:
+def insert_fax_erx(config, fields: dict) -> tuple[Optional[str], Optional[str]]:
     """Insert a fax-sourced prescription into the WinRx ERX table.
 
     fields keys (all optional except noted):
@@ -41,18 +41,19 @@ def insert_fax_erx(config, fields: dict) -> Optional[int]:
         drug_name, qty, sig, refills,
         dr_name, dr_number, note (free-text note), fax_source (file path)
 
-    Returns the inserted row ID, or None on failure.
+    Returns (xid, None) on success, (None, error_message) on failure.
     """
     if not HAS_PYODBC:
-        logger.error("pyodbc not available — cannot insert ERX")
-        return None
+        msg = "pyodbc not available — cannot insert ERX"
+        logger.error(msg)
+        return None, msg
 
     # Discover which columns actually exist so we don't crash on schema mismatches
     available = set(_erx_columns(config))
     if not available:
         # Fallback: attempt insert with the minimal known columns
         available = {
-            "XSURNAME", "XGIVEN", "XPHN", "XNUM", "XQTY",
+            "XID", "XSURNAME", "XGIVEN", "XPHN", "XNUM", "XQTY",
             "XNOTE", "XSTATUS", "XSOURCE", "XUSERNOTE", "XBR",
             "XDRUG", "XSIG", "XREFILL", "XDRNAME", "XDRNUMBER",
         }
@@ -62,6 +63,7 @@ def insert_fax_erx(config, fields: dict) -> Optional[int]:
 
     # Build column→value mapping, only including columns that exist
     candidate: dict = {
+        "XID":        xid,
         "XSURNAME":   (fields.get("patient_surname") or "")[:50],
         "XGIVEN":     (fields.get("patient_given")   or "")[:50],
         "XPHN":       (fields.get("patient_phn")     or "")[:20],
@@ -82,30 +84,50 @@ def insert_fax_erx(config, fields: dict) -> Optional[int]:
     # Remove columns that don't exist in this WinRx install
     inserts = {k: v for k, v in candidate.items() if k in available}
 
-    if not inserts:
-        logger.error("No matching ERX columns found — cannot insert")
-        return None
+    # Always keep XID out of OUTPUT clause — use the value we inserted
+    inserts.pop("XID", None)
+    xid_in_schema = "XID" in available
 
-    cols = ", ".join(inserts.keys())
-    placeholders = ", ".join("?" * len(inserts))
-    sql = f"INSERT INTO dbo.ERX ({cols}) OUTPUT INSERTED.XID VALUES ({placeholders})"
+    if not inserts and not xid_in_schema:
+        msg = "No matching ERX columns found — cannot insert (check SQL Server connection)"
+        logger.error(msg)
+        return None, msg
+
+    # Re-add XID if the schema has it
+    final: dict = {}
+    if xid_in_schema:
+        final["XID"] = xid
+    final.update(inserts)
+
+    cols = ", ".join(final.keys())
+    placeholders = ", ".join("?" * len(final))
+
+    # Use OUTPUT INSERTED.XID only when XID is an IDENTITY / computed column;
+    # if we inserted XID ourselves, just return the value we used.
+    if xid_in_schema:
+        sql = f"INSERT INTO dbo.ERX ({cols}) VALUES ({placeholders})"
+    else:
+        sql = f"INSERT INTO dbo.ERX ({cols}) OUTPUT INSERTED.XID VALUES ({placeholders})"
 
     try:
         with _conn(config) as cn:
             cur = cn.cursor()
-            cur.execute(sql, list(inserts.values()))
-            row = cur.fetchone()
+            cur.execute(sql, list(final.values()))
+            if xid_in_schema:
+                inserted_id = xid
+            else:
+                row = cur.fetchone()
+                inserted_id = str(row[0]) if row else None
             cn.commit()
-            inserted_id = row[0] if row else None
             logger.info("ERX inserted: id=%s drug=%s patient=%s %s",
                         inserted_id,
                         fields.get("drug_name", "?"),
                         fields.get("patient_surname", "?"),
                         fields.get("patient_given", ""))
-            return inserted_id
+            return inserted_id, None
     except Exception as e:
         logger.error("ERX insert failed: %s", e)
-        return None
+        return None, str(e)
 
 
 def get_erx_pending(config, limit: int = 100) -> list[dict]:
