@@ -403,6 +403,20 @@ class SettingsTab(ctk.CTkScrollableFrame):
 
     def _test_ocr(self) -> None:
         """Let the user pick a PDF/TIF, run OCR, and open the eRx review dialog."""
+        from ocr.engine import ocr_engine_status
+        if not ocr_engine_status()["installed"]:
+            messagebox.showerror(
+                "OCR Engine Not Installed",
+                "The OCR engine must be installed before you can test OCR.\n\n"
+                "Steps:\n"
+                "  1. Make sure Python is installed (click 'Get Python first ↗' if unsure)\n"
+                "  2. Click  'Install OCR Engine'  in the OCR section above\n"
+                "  3. Wait for the green  ✓ Installed  status\n"
+                "  4. Then click 'Test OCR on a File' again\n\n"
+                "TIF files from Windows Fax and image-only PDFs both require\n"
+                "the OCR engine — text-layer PDFs work without it.",
+            )
+            return
         path = filedialog.askopenfilename(
             title="Choose a fax PDF or TIF to test OCR",
             filetypes=[("Fax files", "*.pdf *.tif *.tiff"), ("All files", "*.*")],
