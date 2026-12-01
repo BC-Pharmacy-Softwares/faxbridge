@@ -200,6 +200,7 @@ class FaxBridgeApp(ctk.CTk):
             self.config,
             monitor_start_cb=self._start_winrx_monitor,
             monitor_stop_cb=self._stop_winrx_monitor,
+            retry_cb=self._retry_winrx_job,
         )
         self.winrx_tab.pack(fill="both", expand=True)
 
@@ -350,10 +351,19 @@ class FaxBridgeApp(ctk.CTk):
             config=self.config,
             on_sent=lambda job: self.after(0, self.winrx_tab.add_sent, job),
             on_failed=lambda job, err: self.after(0, self.winrx_tab.add_failed, job, err),
+            on_progress=lambda job, state, detail: self.after(
+                0, self.winrx_tab.set_job_status, job, state, detail),
         )
         self._winrx_monitor.start()
         self.winrx_tab.set_running(True, folder)
         logger.info("WinRx monitor started on %s", folder)
+
+    def _retry_winrx_job(self, job) -> None:
+        if self._winrx_monitor:
+            self._winrx_monitor.retry_failed(job)
+        else:
+            from outbound.winrx_monitor import _move_job
+            _move_job(job, Path(self.config.outgoing_fax_folder))
 
     def _stop_winrx_monitor(self) -> None:
         if self._winrx_monitor:

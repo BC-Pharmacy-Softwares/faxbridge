@@ -87,6 +87,8 @@ On the **Inbound** tab, click **Start Watching** (a green dot confirms it is run
 
 FaxBridge checks the folder every 20 seconds. After each send it moves the job files into `Sent\<date>\` or `Failed\` and updates the status WinRx shows under **Sent Faxes**.
 
+With **Windows Fax**, the job waits in `InProgress\` while Windows dials and retries (busy, no answer). The **WinRx Outgoing** tab shows it as *Sending*, *Retrying* or *Waiting*. FaxBridge files it as Sent only once Windows confirms delivery, and as Failed only after Windows' last retry. This tracking carries on after FaxBridge restarts. Failed jobs get a **Retry** button that puts them back in the queue.
+
 > **Only one program should send WinRx's faxes.** If the WinRxFax companion app is also running on the same jobs folder, close it, or both programs will try to send the same faxes.
 
 ### 4. Send method

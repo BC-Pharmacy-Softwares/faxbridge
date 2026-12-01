@@ -7,8 +7,14 @@ WinRx saves a pair of files to the outgoing fax folder:
 
 FaxBridge watches that folder, parses each XML, sends the fax, then moves
 both files to a Sent/ or Failed/ subfolder.
+
+Windows Fax (modem) jobs finish asynchronously: after submitting, the files
+wait in InProgress/ beside a <stem>.job note holding the Windows job ID, and
+are filed into Sent/ or Failed/ once Windows Fax reports the final result.
 """
+import json
 import logging
+import os
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -109,13 +115,24 @@ def parse_job(xml_path: Path) -> FaxJob:
     )
 
 
-def _move(path: Path, subfolder: Path) -> None:
+def _move(path: Path, subfolder: Path) -> Path:
+    """Move path into subfolder; return the new path (or the old one if the move failed)."""
     subfolder.mkdir(parents=True, exist_ok=True)
     dest = subfolder / path.name
     try:
+        if dest.exists():
+            dest.unlink()
         path.rename(dest)
+        return dest
     except Exception as e:
         logger.warning("Could not move %s → %s: %s", path, dest, e)
+        return path
+
+
+def _move_job(job: FaxJob, subfolder: Path) -> None:
+    job.xml_path = _move(job.xml_path, subfolder)
+    if job.doc_path and job.doc_path.exists():
+        job.doc_path = _move(job.doc_path, subfolder)
 
 
 class WinRxMonitor:
@@ -132,15 +149,23 @@ class WinRxMonitor:
         on_failed: Optional[Callable[[FaxJob, str], None]] = None,
         confirm_cb: Optional[Callable] = None,
         interval: int = 20,
+        on_progress: Optional[Callable[[FaxJob, str, str], None]] = None,
     ):
         self.folder = Path(folder)
         self.config = config
         self.on_sent = on_sent
         self.on_failed = on_failed
+        self.on_progress = on_progress
         self.confirm_cb = confirm_cb
         self.interval = interval
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
+        # xml stem → (FaxJob, windows job id, tiff path, last reported state)
+        self._pending: dict[str, list] = {}
+
+    @property
+    def in_progress_dir(self) -> Path:
+        return self.folder / "InProgress"
 
     @property
     def is_running(self) -> bool:
@@ -159,13 +184,101 @@ class WinRxMonitor:
 
     # ── Internal ─────────────────────────────────────────────────────────────
 
+    def retry_failed(self, job: FaxJob) -> None:
+        """Move a failed job's files back into the outgoing folder so it is sent again."""
+        _move_job(job, self.folder)
+        logger.info("Retry requested for %s", job.xml_path.name)
+
     def _loop(self) -> None:
+        self._load_pending()
         while not self._stop_event.is_set():
             try:
                 self._scan()
             except Exception as e:
                 logger.error("WinRx scan error: %s", e)
+            try:
+                self._check_pending()
+            except Exception as e:
+                logger.error("WinRx pending-job check error: %s", e)
             self._stop_event.wait(self.interval)
+
+    # ── Windows Fax jobs still in progress ───────────────────────────────────
+
+    def _load_pending(self) -> None:
+        """Resume tracking jobs submitted before FaxBridge was restarted."""
+        if not self.in_progress_dir.exists():
+            return
+        for note in self.in_progress_dir.glob("*.job"):
+            try:
+                info = json.loads(note.read_text(encoding="utf-8"))
+                job = parse_job(self.in_progress_dir / info["xml"])
+                job.fax_num = info.get("fax_num", job.fax_num)
+                if info.get("doc"):
+                    job.doc_path = self.in_progress_dir / info["doc"]
+                self._pending[job.xml_path.stem] = [job, info["win_job_id"], info.get("tiff", ""), ""]
+                logger.info("Resumed tracking %s (Windows job %s)", job.xml_path.name, info["win_job_id"])
+            except Exception as e:
+                logger.warning("Could not resume %s: %s", note.name, e)
+
+    def _track(self, job: FaxJob, win_job_id: str, tiff: str) -> None:
+        _move_job(job, self.in_progress_dir)
+        note = self.in_progress_dir / f"{job.xml_path.stem}.job"
+        note.write_text(json.dumps({
+            "win_job_id": win_job_id,
+            "xml": job.xml_path.name,
+            "doc": job.doc_path.name if job.doc_path else "",
+            "fax_num": job.fax_num,
+            "tiff": tiff,
+            "submitted": datetime.now().isoformat(timespec="seconds"),
+        }), encoding="utf-8")
+        self._pending[job.xml_path.stem] = [job, win_job_id, tiff, ""]
+
+    def _check_pending(self) -> None:
+        from outbound.modem import check_job, SENT, FAILED
+        for stem, entry in list(self._pending.items()):
+            job, win_job_id, tiff, last_state = entry
+            try:
+                state, detail = check_job(win_job_id)
+            except Exception as e:
+                logger.warning("Status check for %s (Windows job %s) failed: %s",
+                               job.xml_path.name, win_job_id, e)
+                continue
+
+            if state not in (SENT, FAILED):
+                if state != last_state:
+                    entry[3] = state
+                    logger.info("%s: %s — %s", job.xml_path.name, state, detail)
+                    if self.on_progress:
+                        self.on_progress(job, state, detail)
+                continue
+
+            del self._pending[stem]
+            (self.in_progress_dir / f"{stem}.job").unlink(missing_ok=True)
+            if tiff:
+                try:
+                    os.unlink(tiff)
+                except OSError:
+                    pass
+            xml_path = job.xml_path
+            if state == SENT:
+                logger.info("%s: sent — %s", xml_path.name, detail)
+                self._finish_sent(job, xml_path)
+            else:
+                logger.error("%s: failed — %s", xml_path.name, detail)
+                self._finish_failed(job, xml_path, detail)
+
+    def _finish_sent(self, job: FaxJob, xml_path: Path) -> None:
+        _move_job(job, self.folder / "Sent" / datetime.now().strftime("%Y-%m-%d"))
+        self._update_winrx_status(xml_path, "Sent", doc_path=job.doc_path, fax_num=job.fax_num)
+        if self.on_sent:
+            self.on_sent(job)
+
+    def _finish_failed(self, job: FaxJob, xml_path: Path, error: str) -> None:
+        _move_job(job, self.folder / "Failed")
+        self._update_winrx_status(xml_path, "Failed", error,
+                                   doc_path=job.doc_path, fax_num=job.fax_num)
+        if self.on_failed:
+            self.on_failed(job, error)
 
     def _scan(self) -> None:
         if not self.folder.exists():
@@ -199,26 +312,19 @@ class WinRxMonitor:
             job.fax_num = confirmed
 
         try:
-            self._send(job)
-            ts = datetime.now().strftime("%Y-%m-%d")
-            sent_dir = self.folder / "Sent" / ts
-            _move(job.xml_path, sent_dir)
-            if job.doc_path and job.doc_path.exists():
-                _move(job.doc_path, sent_dir)
-            self._update_winrx_status(xml_path, "Sent",
-                                       doc_path=job.doc_path, fax_num=job.fax_num)
-            if self.on_sent:
-                self.on_sent(job)
+            queued = self._send(job)
         except Exception as e:
             logger.error("Failed to send %s: %s", xml_path.name, e)
-            failed_dir = self.folder / "Failed"
-            _move(job.xml_path, failed_dir)
-            if job.doc_path and job.doc_path.exists():
-                _move(job.doc_path, failed_dir)
-            self._update_winrx_status(xml_path, "Failed", str(e),
-                                       doc_path=job.doc_path, fax_num=job.fax_num)
-            if self.on_failed:
-                self.on_failed(job, str(e))
+            self._finish_failed(job, xml_path, str(e))
+            return
+
+        if queued:
+            win_job_id, tiff = queued
+            self._track(job, win_job_id, tiff)
+            if self.on_progress:
+                self.on_progress(job, "Sending", f"Queued in Windows Fax (job {win_job_id})")
+        else:
+            self._finish_sent(job, xml_path)
 
     def _update_winrx_status(self, xml_path: Path, status: str,
                               note: str = "", doc_path: Optional[Path] = None,
@@ -234,11 +340,13 @@ class WinRxMonitor:
         except Exception as e:
             logger.warning("Could not update WinRx send status: %s", e)
 
-    def _send(self, job: FaxJob) -> None:
+    def _send(self, job: FaxJob) -> Optional[tuple[str, str]]:
+        """Send the job. Returns (windows_job_id, tiff_path) when Windows Fax is still
+        working on it, or None when the send already finished."""
         method = getattr(self.config, "outbound_method", "SRFax")
 
         if method in ("srfax", "SRFax"):
-            from outbound.srfax import send_fax, load_credentials_from_winrx
+            from outbound.srfax import send_fax
 
             access_id = self.config.srfax_access_id
             access_pwd = self.config.srfax_access_pwd
@@ -311,8 +419,6 @@ class WinRxMonitor:
                             resolution=res, dial_prefix=prefix)
 
         elif method in ("modem", "Windows Fax"):
-            from outbound.modem import ModemSender
-            sender = ModemSender(self.config)
             files: list[str] = []
             if job.coversheet:
                 from outbound.coverpage import generate_cover_page
@@ -336,23 +442,22 @@ class WinRxMonitor:
             if not files:
                 raise ValueError("No document to send")
 
-            # Use the TIFF converter + FaxComEx directly (synchronous for monitor)
-            from outbound.modem import _merge_to_tiff, send_via_faxcomex
+            from outbound.modem import _merge_to_tiff, submit_fax
             dpi_map = {"standard": 200, "fine": 300, "superfine": 400}
             dpi = dpi_map.get(getattr(self.config, "fax_resolution", "standard"), 200)
             tiff = _merge_to_tiff(files, dpi=dpi)
             try:
-                ok, msg = send_via_faxcomex(
+                win_job_id = submit_fax(
                     tiff, job.fax_num, job.name,
-                    device_name=getattr(self.config, "modem_fax_device_name", ""),
+                    dial_prefix=getattr(self.config, "fax_dial_prefix", ""),
                 )
-                if not ok:
-                    raise RuntimeError(msg)
-            finally:
+            except Exception:
                 try:
-                    import os; os.unlink(tiff)
-                except Exception:
+                    os.unlink(tiff)
+                except OSError:
                     pass
+                raise
+            return win_job_id, tiff
 
         else:  # "brother" legacy or unrecognised → printer
             from outbound import brother

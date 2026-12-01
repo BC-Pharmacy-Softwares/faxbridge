@@ -101,26 +101,25 @@ def mark_read(config, fax_id: int) -> None:
 # ── Send log ──────────────────────────────────────────────────────────────────
 
 def get_send_log(config, limit: int = 200) -> list[dict]:
-    """Return rows from WINMAIL_SENDLOG, newest first."""
+    """Return rows from WINMAIL_SENDLOG, newest first.
+
+    Raises on connection or query errors so the caller can show them.
+    """
     if not HAS_PYODBC:
-        return []
-    try:
-        with _conn(config) as cn:
-            cur = cn.cursor()
-            cur.execute(
-                f"""
-                SELECT TOP {limit}
-                    ID, EntryDate, NAME, FAXNUM,
-                    FILENAME, SRFaxID, SRFaxFileName
-                FROM dbo.WINMAIL_SENDLOG
-                ORDER BY ID DESC
-                """
-            )
-            cols = [d[0] for d in cur.description]
-            return [dict(zip(cols, row)) for row in cur.fetchall()]
-    except Exception as e:
-        logger.warning("get_send_log: %s", e)
-        return []
+        raise RuntimeError("pyodbc is not installed")
+    with _conn(config) as cn:
+        cur = cn.cursor()
+        cur.execute(
+            f"""
+            SELECT TOP {int(limit)}
+                ID, EntryDate, NAME, FAXNUM,
+                FILENAME, SRFaxID, SRFaxFileName
+            FROM dbo.WINMAIL_SENDLOG
+            ORDER BY ID DESC
+            """
+        )
+        cols = [d[0] for d in cur.description]
+        return [dict(zip(cols, row)) for row in cur.fetchall()]
 
 
 # ── Inbound fax insert ────────────────────────────────────────────────────────

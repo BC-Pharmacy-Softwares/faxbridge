@@ -134,9 +134,24 @@ class SendLogTab(ctk.CTkFrame):
     def refresh(self) -> None:
         def _load():
             from db.winrx import get_send_log
-            rows = get_send_log(self.config)
+            try:
+                rows = get_send_log(self.config)
+            except Exception as e:
+                logger.warning("Send Log: could not read WINMAIL_SENDLOG: %s", e)
+                err = str(e)
+                self.after(0, self._show_error, err)
+                return
             self.after(0, self._populate, rows)
         threading.Thread(target=_load, daemon=True).start()
+
+    def _show_error(self, error: str) -> None:
+        self._populate([])
+        self._empty_lbl.configure(
+            text="Can't read the WinRx send log — FaxBridge isn't connected to the database.\n"
+                 "Go to Settings → Test Connection to fix it, then click Refresh.\n\n"
+                 f"{_trunc(error, 220)}",
+            text_color=BRAND_RED, wraplength=700, justify="center",
+        )
 
     def add_row_live(self, name: str, fax_num: str, filename: str,
                      srfax_id: str = "", status: str = "Queued") -> None:

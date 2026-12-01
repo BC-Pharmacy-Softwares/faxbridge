@@ -1,6 +1,6 @@
 import customtkinter as ctk
 from datetime import datetime
-from typing import Callable
+from typing import Callable, Optional
 
 BRAND_AMBER  = "#FFB000"
 BRAND_DARK   = "#1E1625"
@@ -14,16 +14,29 @@ def _trunc(text: str, n: int) -> str:
     return text if len(text) <= n else text[:n - 1] + "…"
 
 
+_STATE_STYLE = {
+    "Sending":  ("Sending…",  BRAND_AMBER),
+    "Retrying": ("Retrying",  BRAND_AMBER),
+    "Waiting":  ("Waiting",   BRAND_AMBER),
+    "Sent":     ("Sent ✓",    BRAND_GREEN),
+    "Failed":   ("Failed ✕",  BRAND_RED),
+}
+
+
 class WinRxTab(ctk.CTkFrame):
     def __init__(self, master, config,
                  monitor_start_cb: Callable,
-                 monitor_stop_cb: Callable):
+                 monitor_stop_cb: Callable,
+                 retry_cb: Optional[Callable] = None):
         super().__init__(master, fg_color="transparent")
         self.config = config
         self._start_cb = monitor_start_cb
         self._stop_cb  = monitor_stop_cb
+        self._retry_cb = retry_cb
         self._running  = False
         self._row_count = 0
+        # xml stem → widgets for live updates
+        self._rows: dict[str, dict] = {}
         self._build()
 
     # ── Layout ────────────────────────────────────────────────────────────────
@@ -57,8 +70,9 @@ class WinRxTab(ctk.CTkFrame):
         # Info strip
         ctk.CTkLabel(
             self,
-            text="Picks up WinRx .xml fax jobs, sends via your outbound method, "
-                 "then moves files to Sent/ or Failed/ inside the outgoing folder.",
+            text="Picks up WinRx .xml fax jobs and sends them via your outbound method. "
+                 "Windows Fax jobs stay in InProgress/ while Windows dials and retries, "
+                 "then move to Sent/ or Failed/ inside the outgoing folder.",
             font=("Segoe UI", 11), text_color="gray50",
             wraplength=700, justify="left",
         ).pack(anchor="w", padx=14, pady=(0, 6))
@@ -125,52 +139,83 @@ class WinRxTab(ctk.CTkFrame):
                 text="Not monitoring  —  set outgoing folder in Settings")
 
     def add_sent(self, job) -> None:
-        self._add_row(job.xml_path.name, job.fax_num, job.subject, "Sent", BRAND_GREEN)
+        self.set_job_status(job, "Sent")
 
     def add_failed(self, job, error: str) -> None:
-        self._add_row(job.xml_path.name, job.fax_num, job.subject,
-                      "Failed", BRAND_RED, error)
+        self.set_job_status(job, "Failed", error)
+
+    def set_job_status(self, job, state: str, detail: str = "") -> None:
+        """Add a row for the job, or update its existing row in place."""
+        key = job.xml_path.stem
+        row = self._rows.get(key) or self._add_row(key, job)
+        text, color = _STATE_STYLE.get(state, (state, "gray50"))
+        row["badge"].configure(fg_color=color)
+        row["badge_lbl"].configure(text=text)
+        row["detail"].configure(text=detail)
+        row["time"].configure(text=datetime.now().strftime("%Y-%m-%d  %H:%M"))
+
+        if state == "Failed" and self._retry_cb:
+            row["retry"].configure(command=lambda j=job: self._retry(j))
+            row["retry"].pack(side="left", padx=4, before=row["detail"])
+        else:
+            row["retry"].pack_forget()
 
     # ── Internal ─────────────────────────────────────────────────────────────
 
-    def _add_row(self, filename: str, fax: str, subject: str,
-                 status: str, badge_color: str, error: str = "") -> None:
+    def _retry(self, job) -> None:
+        self.set_job_status(job, "Sending", "Retry requested — waiting for next scan")
+        self._retry_cb(job)
+
+    def _add_row(self, key: str, job) -> dict:
         if self._row_count == 0:
             self._empty_lbl.pack_forget()
         self._row_count += 1
         alt = self._row_count % 2 == 0
         row_bg = ROW_ALT if alt else ("gray96", "gray13")
 
-        row = ctk.CTkFrame(self._log, fg_color=row_bg, corner_radius=0, height=38)
-        row.pack(fill="x")
-        row.pack_propagate(False)
+        frame = ctk.CTkFrame(self._log, fg_color=row_bg, corner_radius=0, height=38)
+        frame.pack(fill="x")
+        frame.pack_propagate(False)
 
-        time_str = datetime.now().strftime("%Y-%m-%d  %H:%M")
+        labels = []
         for text, w in [
-            (time_str,            145),
-            (_trunc(filename, 26), 185),
-            (_trunc(fax, 18),      130),
-            (_trunc(subject, 25),  185),
+            ("",                                145),
+            (_trunc(job.xml_path.name, 26),     185),
+            (_trunc(job.fax_num, 18),           130),
+            (_trunc(job.subject, 25),           185),
         ]:
-            ctk.CTkLabel(row, text=text, width=w, anchor="w",
-                          font=("Segoe UI", 11)).pack(side="left", padx=10)
+            lbl = ctk.CTkLabel(frame, text=text, width=w, anchor="w",
+                               font=("Segoe UI", 11))
+            lbl.pack(side="left", padx=10)
+            labels.append(lbl)
 
-        badge = ctk.CTkFrame(row, fg_color=badge_color, corner_radius=12,
-                              width=100, height=24)
+        badge = ctk.CTkFrame(frame, corner_radius=12, width=100, height=24)
         badge.pack(side="left", padx=8)
         badge.pack_propagate(False)
-        badge_text = "Sent ✓" if status == "Sent" else "Failed ✕"
-        ctk.CTkLabel(badge, text=badge_text, text_color="white",
-                     font=("Segoe UI", 10, "bold")).pack(expand=True)
+        badge_lbl = ctk.CTkLabel(badge, text="", text_color="white",
+                                 font=("Segoe UI", 10, "bold"))
+        badge_lbl.pack(expand=True)
 
-        if error:
-            ctk.CTkLabel(row, text=_trunc(error, 35), anchor="w",
-                          font=("Segoe UI", 10), text_color="gray50",
-                          ).pack(side="left", padx=4)
+        retry = ctk.CTkButton(
+            frame, text="Retry", width=64, height=26,
+            font=("Segoe UI", 10, "bold"),
+            fg_color=BRAND_AMBER, hover_color="#E6A000",
+            text_color=BRAND_DARK, corner_radius=6,
+        )
+
+        detail = ctk.CTkLabel(frame, text="", anchor="w", justify="left",
+                              font=("Segoe UI", 10), text_color="gray50",
+                              wraplength=420)
+        detail.pack(side="left", padx=4, fill="x", expand=True)
 
         ctk.CTkFrame(self._log, height=1,
                      fg_color=("gray84", "gray25"),
                      corner_radius=0).pack(fill="x")
+
+        row = {"time": labels[0], "badge": badge, "badge_lbl": badge_lbl,
+               "detail": detail, "retry": retry}
+        self._rows[key] = row
+        return row
 
     def _toggle(self) -> None:
         if self._running:
@@ -180,6 +225,7 @@ class WinRxTab(ctk.CTkFrame):
 
     def _clear(self) -> None:
         self._row_count = 0
+        self._rows.clear()
         for w in self._log.winfo_children():
             w.destroy()
         self._empty_lbl = ctk.CTkLabel(

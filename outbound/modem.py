@@ -77,131 +77,155 @@ def _merge_to_tiff(paths: list[str], dpi: int = 200) -> str:
 
 # ── Windows Fax Service COM (FaxComEx) ───────────────────────────────────────
 
-# FAX_JOB_STATUS_ENUM values (FaxComEx / IFaxOutboundJob.Status)
-_STATUS_PENDING      = 0x1
-_STATUS_INPROGRESS   = 0x2
-_STATUS_COMPLETED    = 0x8
-_STATUS_FAILED       = 0x20
-_STATUS_CANCELED     = 0x40
-_STATUS_NO_LINE      = 0x100
-_TERMINAL_STATUSES   = (_STATUS_COMPLETED, _STATUS_FAILED, _STATUS_CANCELED, _STATUS_NO_LINE)
-_STATUS_NAMES = {
-    _STATUS_PENDING:    "pending",
-    _STATUS_INPROGRESS: "in progress",
-    _STATUS_COMPLETED:  "completed",
-    _STATUS_FAILED:     "failed",
-    _STATUS_CANCELED:   "canceled",
-    _STATUS_NO_LINE:    "no line",
-}
+# FAX_JOB_STATUS_ENUM bit flags (faxcomex.h). Status can combine flags,
+# e.g. PAUSED and NOLINE are modifiers on top of PENDING.
+FJS_PENDING          = 0x1
+FJS_INPROGRESS       = 0x2
+FJS_FAILED           = 0x8
+FJS_PAUSED           = 0x10
+FJS_NOLINE           = 0x20
+FJS_RETRYING         = 0x40
+FJS_RETRIES_EXCEEDED = 0x80
+FJS_COMPLETED        = 0x100
+FJS_CANCELED         = 0x200
+FJS_CANCELING        = 0x400
+FJS_ROUTING          = 0x800
+
+# Job states reported to callers
+SENDING, RETRYING, WAITING, SENT, FAILED = "Sending", "Retrying", "Waiting", "Sent", "Failed"
+TERMINAL_STATES = (SENT, FAILED)
 
 
-def _wait_for_job(fax_server, job_id: str, timeout: int = 300) -> tuple[bool, str]:
-    """Poll the outbound queue until the job reaches a terminal state.
-
-    Returns (success, message).  A job that disappears from the queue before
-    reaching a known failed state is assumed completed (Windows moves it to
-    Sent Items).
-    """
-    import time
-
-    logger.info("Modem: waiting for job %s (timeout %ds)", job_id, timeout)
-    deadline = time.time() + timeout
-    last_status = None
-
-    while time.time() < deadline:
-        try:
-            jobs = fax_server.Folders.OutboundQueue.GetJobs()
-            found = False
-            for i in range(jobs.Count):
-                job = jobs.Item(i + 1)
-                if str(job.Id) == str(job_id):
-                    found = True
-                    status = int(job.Status)
-                    if status != last_status:
-                        logger.info("Modem: job %s status → %s (%#x)",
-                                    job_id, _STATUS_NAMES.get(status, "unknown"), status)
-                        last_status = status
-                    if status == _STATUS_COMPLETED:
-                        return True, "Sent"
-                    if status in (_STATUS_FAILED, _STATUS_NO_LINE):
-                        return False, f"Fax failed (modem status: {_STATUS_NAMES.get(status, f'{status:#x}')})"
-                    if status == _STATUS_CANCELED:
-                        return False, "Fax job canceled"
-                    break  # still pending/in-progress — keep polling
-
-            if not found:
-                # Job left the outbound queue — Windows moved it to Sent Items
-                logger.info("Modem: job %s no longer in outbound queue — assumed sent", job_id)
-                return True, "Sent"
-
-        except Exception as e:
-            logger.debug("Modem: job poll error: %s", e)
-
-        time.sleep(5)
-
-    return False, f"Fax timed out after {timeout}s — check Windows Fax and Scan for job {job_id}"
+def classify_status(status: int) -> str:
+    """Map a FaxComEx job Status bitmask to SENDING/RETRYING/WAITING/SENT/FAILED."""
+    if status & FJS_COMPLETED:
+        return SENT
+    if status & (FJS_CANCELED | FJS_CANCELING | FJS_RETRIES_EXCEEDED | FJS_FAILED):
+        return FAILED
+    if status & FJS_RETRYING:
+        return RETRYING
+    if status & (FJS_PAUSED | FJS_NOLINE):
+        return WAITING
+    return SENDING
 
 
-def send_via_faxcomex(
-    tiff_path: str,
-    to_fax: str,
-    to_name: str = "",
-    device_name: str = "",
-    wait_for_completion: bool = True,
-    completion_timeout: int = 300,
-) -> tuple[bool, str]:
-    """Submit a TIFF fax job to the local Windows Fax Service.
+def _status_text(status: int) -> str:
+    names = [n for flag, n in (
+        (FJS_PENDING, "pending"), (FJS_INPROGRESS, "in progress"), (FJS_FAILED, "failed"),
+        (FJS_PAUSED, "paused"), (FJS_NOLINE, "no line"), (FJS_RETRYING, "retrying"),
+        (FJS_RETRIES_EXCEEDED, "retries exceeded"), (FJS_COMPLETED, "completed"),
+        (FJS_CANCELED, "canceled"), (FJS_CANCELING, "canceling"), (FJS_ROUTING, "routing"),
+    ) if status & flag]
+    return ", ".join(names) or f"{status:#x}"
 
-    Returns (success, message).  When wait_for_completion=True (the default),
-    blocks until the modem finishes dialling and Windows Fax Service confirms
-    success or failure — required for WinRx to record the correct send status.
 
-    Requires Windows Fax Service (fxssvc) to be running and at least one fax
-    device (modem) configured in Windows Fax and Scan.
+def _connect():
+    """Connect to the local Windows Fax Service from the calling thread."""
+    import pythoncom
+    import win32com.client
+    pythoncom.CoInitialize()  # required once per thread before using COM
+    server = win32com.client.Dispatch("FaxComEx.FaxServer")
+    server.Connect("")
+    return server
+
+
+def _norm_id(job_id) -> str:
+    return str(job_id).strip().lower()
+
+
+def dial_string(to_fax: str, prefix: str = "") -> str:
+    """Digits of the fax number, with the configured dial prefix (e.g. '9,1') in front."""
+    digits = "".join(c for c in to_fax if c.isdigit())
+    prefix = "".join(c for c in (prefix or "") if c.isdigit() or c == ",")
+    return prefix + digits
+
+
+def submit_fax(tiff_path: str, to_fax: str, to_name: str = "",
+               dial_prefix: str = "") -> str:
+    """Queue a TIFF in the local Windows Fax Service; return the Windows job ID.
+
+    Raises RuntimeError with a readable message if Windows refuses the job.
     """
     try:
+        server = _connect()
         import win32com.client
-    except ImportError:
-        return False, "pywin32 not installed — required for modem sending"
-
-    try:
-        fax_server = win32com.client.Dispatch("FaxComEx.FaxServer")
-        fax_server.Connect("")  # local machine
-
         doc = win32com.client.Dispatch("FaxComEx.FaxDocument")
         doc.Body = str(Path(tiff_path).resolve())
-
-        digits = "".join(c for c in to_fax if c.isdigit() or c in "+-")
-        doc.Recipients.Add(digits, to_name or digits)
-
-        if device_name:
-            try:
-                devs = fax_server.GetDevices()
-                for i in range(devs.Count):
-                    dev = devs.Item(i + 1)
-                    if device_name.lower() in dev.DeviceName.lower():
-                        logger.debug("Modem: using device '%s'", dev.DeviceName)
-                        break
-            except Exception as e:
-                logger.debug("Modem: device lookup skipped: %s", e)
-
-        job_id = doc.Submit(fax_server.ServerName)
-        logger.info("Modem: job %s submitted → %s", job_id, to_fax)
-
-        if not wait_for_completion:
-            return True, f"Submitted (job {job_id})"
-
-        return _wait_for_job(fax_server, str(job_id), timeout=completion_timeout)
-
+        number = dial_string(to_fax, dial_prefix)
+        doc.Recipients.Add(number, to_name or number)
+        result = doc.Submit(server.ServerName)
+    except ImportError:
+        raise RuntimeError("pywin32 not installed — required for modem sending")
     except Exception as e:
-        logger.error("Modem: FaxComEx error: %s", e)
-        hint = ""
         msg = str(e)
+        hint = ""
         if "0x80040154" in msg or "not registered" in msg.lower():
             hint = " — Windows Fax Service may not be installed (run: fxssvc)"
         elif "device" in msg.lower() or "modem" in msg.lower():
             hint = " — check that the modem is enabled in Windows Fax and Scan"
-        return False, f"Modem fax failed: {e}{hint}"
+        raise RuntimeError(f"Windows Fax refused the job: {e}{hint}")
+
+    # Submit returns one job ID per recipient, as a list
+    job_id = result[0] if isinstance(result, (list, tuple)) else result
+    logger.info("Modem: job %s queued → %s", job_id, number)
+    return _norm_id(job_id)
+
+
+def check_job(job_id: str) -> tuple[str, str]:
+    """Return (state, detail) for a Windows Fax job.
+
+    state is SENDING / RETRYING / WAITING while Windows still holds the job in
+    its Outbox, SENT or FAILED once it is finished.
+    """
+    job_id = _norm_id(job_id)
+    server = _connect()
+
+    jobs = server.Folders.OutgoingQueue.GetJobs()
+    for i in range(jobs.Count):
+        job = jobs.Item(i + 1)
+        if _norm_id(job.Id) != job_id:
+            continue
+        status = int(job.Status)
+        state = classify_status(status)
+        extended = (getattr(job, "ExtendedStatus", "") or "").strip()
+        detail = extended or _status_text(status)
+        if state == RETRYING:
+            try:
+                detail = f"{detail} — retry {int(job.Retries) + 1}, next at {job.ScheduledTime}"
+            except Exception:
+                pass
+        logger.debug("Modem: job %s status %s (%#x) %s", job_id, state, status, detail)
+        return state, detail
+
+    # Gone from the Outbox: Windows only removes jobs that finished
+    try:
+        msgs = server.Folders.OutgoingArchive.GetMessages(100)
+        msgs.MoveFirst()
+        while not msgs.AtEOF:
+            m = msgs.Message
+            if _norm_id(m.Id) == job_id:
+                return SENT, f"Delivered — {m.Pages} page(s) at {m.TransmissionEnd}"
+            msgs.MoveNext()
+    except Exception as e:
+        logger.warning("Modem: could not read Sent Items for job %s: %s", job_id, e)
+    return SENT, "Left Windows Fax Outbox (not found in Sent Items — verify there)"
+
+
+def wait_for_job(job_id: str, timeout: int = 300, interval: int = 5) -> tuple[str, str]:
+    """Poll check_job until finished or timeout; return the last (state, detail)."""
+    import time
+    deadline = time.time() + timeout
+    state, detail = SENDING, "Queued"
+    while time.time() < deadline:
+        try:
+            state, detail = check_job(job_id)
+        except Exception as e:
+            logger.warning("Modem: status check for job %s failed: %s", job_id, e)
+            detail = f"Status check failed: {e}"
+        if state in TERMINAL_STATES:
+            break
+        time.sleep(interval)
+    return state, detail
 
 
 # ── Modem sender class ────────────────────────────────────────────────────────
@@ -275,11 +299,17 @@ class ModemSender:
             dpi = dpi_map.get(getattr(self.config, "fax_resolution", "standard"), 200)
 
             tiff_path = _merge_to_tiff(files, dpi=dpi)
-            device = getattr(self.config, "modem_fax_device_name", "")
-
-            ok, msg = send_via_faxcomex(tiff_path, to_fax, to_name, device_name=device)
+            job_id = submit_fax(tiff_path, to_fax, to_name,
+                                dial_prefix=getattr(self.config, "fax_dial_prefix", ""))
+            state, detail = wait_for_job(job_id)
             if on_done:
-                on_done(ok, msg)
+                if state == SENT:
+                    on_done(True, f"Sent — {detail}")
+                elif state == FAILED:
+                    on_done(False, detail)
+                else:
+                    on_done(True, f"Queued in Windows Fax ({state.lower()}: {detail}) — "
+                                  "Windows will keep retrying; check its Outbox")
 
         except Exception as e:
             logger.error("ModemSender error: %s", e)
