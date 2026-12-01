@@ -696,6 +696,22 @@ class SettingsTab(ctk.CTkScrollableFrame):
         ctk.CTkButton(self._winfax_frame, text="Detect…", width=70,
                       command=self._detect_fax_devices).grid(row=0, column=2, padx=(0, 10), pady=7)
 
+        ctk.CTkLabel(self._winfax_frame, text="Dial Prefix", width=170, anchor="w").grid(
+            row=1, column=0, padx=(10, 4), pady=7, sticky="w")
+        self._vars["fax_dial_prefix"] = ctk.StringVar(
+            value=getattr(self.config, "fax_dial_prefix", "") or "None")
+        ctk.CTkOptionMenu(
+            self._winfax_frame,
+            variable=self._vars["fax_dial_prefix"],
+            values=["None", "1", "9", "9,1"],
+            width=120,
+        ).grid(row=1, column=1, padx=(0, 6), pady=7, sticky="w")
+        ctk.CTkLabel(
+            self._winfax_frame,
+            text="Prepended to every outgoing fax number",
+            font=("", 10), text_color="gray", anchor="w",
+        ).grid(row=1, column=2, padx=(0, 10), pady=7, sticky="w")
+
         # ── SRFax sub-frame ───────────────────────────────────────────────────
         self._srfax_frame = ctk.CTkFrame(f, fg_color="transparent")
         self._srfax_frame.grid(row=1, column=0, columnspan=3, sticky="ew")
@@ -866,7 +882,10 @@ class SettingsTab(ctk.CTkScrollableFrame):
 
     def _save(self) -> None:
         for key, var in self._vars.items():
-            setattr(self.config, key, var.get())
+            val = var.get()
+            if key == "fax_dial_prefix" and val == "None":
+                val = ""
+            setattr(self.config, key, val)
         self.config.save()
         if self._save_cb:
             self._save_cb()

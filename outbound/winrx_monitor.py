@@ -305,8 +305,10 @@ class WinRxMonitor:
                 raise ValueError("No document to send")
 
             res = getattr(self.config, "fax_resolution", "standard")
+            prefix = getattr(self.config, "fax_dial_prefix", "")
             for f in files_to_print:
-                winfax.send(f, job.fax_num, self.config.printer_name, resolution=res)
+                winfax.send(f, job.fax_num, self.config.printer_name,
+                            resolution=res, dial_prefix=prefix)
 
         elif method in ("modem", "Windows Fax"):
             from outbound.modem import ModemSender

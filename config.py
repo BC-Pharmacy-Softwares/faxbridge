@@ -62,6 +62,10 @@ class Config:
 
     fax_resolution: str = "standard"   # standard | fine | superfine (Windows Fax modem)
 
+    # Dial prefix prepended to fax numbers for Windows Fax / modem sends
+    # "" = none  |  "1" = long distance  |  "9" = outside line  |  "9,1" = outside + long distance
+    fax_dial_prefix: str = ""
+
 
     @classmethod
     def load(cls) -> "Config":

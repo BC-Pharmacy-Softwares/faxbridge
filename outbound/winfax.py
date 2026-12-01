@@ -33,7 +33,16 @@ DEFAULT_TIMEOUT = 25
 
 # ── Public API ───────────────────────────────────────────────────────────────
 
-def send(file_path: str, fax_number: str, printer_name: str, resolution: str = "standard") -> None:
+def _apply_prefix(fax_number: str, prefix: str) -> str:
+    """Prepend a dial prefix (e.g. '9,1') to the fax number if set."""
+    prefix = (prefix or "").strip()
+    if not prefix:
+        return fax_number
+    return prefix + fax_number
+
+
+def send(file_path: str, fax_number: str, printer_name: str, resolution: str = "standard",
+         dial_prefix: str = "") -> None:
     """Print file to the Windows fax printer and auto-fill the send dialog.
 
     For Windows Fax & Scan (virtual "Fax" printer), the system shows a
@@ -43,22 +52,15 @@ def send(file_path: str, fax_number: str, printer_name: str, resolution: str = "
     if not IS_WINDOWS:
         raise RuntimeError("Windows Fax & Scan requires Windows (pywin32)")
 
-    # Always prefix with 1 for NANP dialling
-    digits = "".join(c for c in fax_number if c.isdigit())
-    if len(digits) == 10:
-        fax_number = "1" + digits
-    elif digits and not digits.startswith("1"):
-        fax_number = "1" + digits
-
-    logger.info("WinFax: spooling %s → printer '%s' (%s), to %s",
-                Path(file_path).name, printer_name, resolution, fax_number)
+    logger.info("WinFax: spooling %s → printer '%s' (%s)", Path(file_path).name, printer_name, resolution)
     print_file(file_path, printer_name, resolution=resolution)
 
     # Try to fill the Windows Fax "New Fax" dialog if it appears.
     hwnd = _wait_for_window(WFS_DIALOG_TITLE, timeout=DEFAULT_TIMEOUT)
     if hwnd:
-        logger.info("WinFax: found 'New Fax' dialog — filling recipient %s", fax_number)
-        _fill_recipient(hwnd, fax_number)
+        dialled = _apply_prefix(fax_number, dial_prefix)
+        logger.info("WinFax: found 'New Fax' dialog — filling recipient %s", dialled)
+        _fill_recipient(hwnd, dialled)
         time.sleep(0.4)
         _click_send(hwnd)
     else:
@@ -164,9 +166,11 @@ class WinFaxSender:
         printer = self.config.printer_name or "Fax"
         resolution = getattr(self.config, "fax_resolution", "standard")
 
+        prefix = getattr(self.config, "fax_dial_prefix", "")
+
         def _run():
             try:
-                send(file_path, to_fax, printer, resolution)
+                send(file_path, to_fax, printer, resolution, dial_prefix=prefix)
                 if on_done:
                     on_done(True, f"Sent via printer '{printer}'")
             except Exception as exc:
