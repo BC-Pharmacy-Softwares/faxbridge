@@ -91,11 +91,23 @@ def get_send_log(config, limit: int = 200) -> list[dict]:
 
 # ── Inbound fax insert ────────────────────────────────────────────────────────
 
+def _winmail_received_columns(cn) -> set[str]:
+    """Return the actual column names of WINMAIL_RECEIVED (lower-cased)."""
+    try:
+        cur = cn.cursor()
+        cur.execute("SELECT TOP 0 * FROM dbo.WINMAIL_RECEIVED")
+        return {d[0].lower() for d in cur.description}
+    except Exception:
+        return set()
+
+
 def insert_received_fax(config, file_path: str, sender_name: str = "",
                         sender_fax: str = "", note: str = "") -> Optional[int]:
     """Insert a row into WINMAIL_RECEIVED so the fax appears in the Fax Inbox tab.
 
     Called by FaxCopier after it copies a file to winrx_fax_folder.
+    Introspects the table first so it only inserts columns that actually exist,
+    making it resilient to WinRx schema variations across versions.
     Returns the new row ID, or None on failure.
     """
     if not HAS_PYODBC:
@@ -104,21 +116,65 @@ def insert_received_fax(config, file_path: str, sender_name: str = "",
         pages = _count_pages(file_path)
     except Exception:
         pages = 1
-    now = __import__("datetime").datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    import datetime as _dt
+    now = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     try:
         with _conn(config) as cn:
-            cur = cn.cursor()
-            cur.execute(
-                "INSERT INTO dbo.WINMAIL_RECEIVED "
-                "(EntryDate, NAME, FAXNUM, PAGES, FILENAME, Unread, Note) "
-                "OUTPUT INSERTED.ID "
-                "VALUES (?, ?, ?, ?, ?, 1, ?)",
-                now, sender_name or "FaxBridge", sender_fax,
-                pages, file_path, note or "Copied by FaxBridge",
-            )
-            row = cur.fetchone()
+            cols = _winmail_received_columns(cn)
+
+            # Build column/value lists based on what the table actually has
+            col_names: list[str] = []
+            col_vals:  list = []
+
+            # Required columns — if these are missing the table is unrecognisable
+            for col, val in [
+                ("entrydate", now),
+                ("filename",  file_path),
+            ]:
+                if col in cols:
+                    col_names.append(col)
+                    col_vals.append(val)
+
+            # Optional columns — added only when present
+            optionals = {
+                "name":   sender_name or "FaxBridge",
+                "faxnum": sender_fax,
+                "pages":  pages,
+                "unread": 1,
+                "note":   note or "Copied by FaxBridge",
+            }
+            for col, val in optionals.items():
+                if col in cols:
+                    col_names.append(col)
+                    col_vals.append(val)
+
+            if not col_names:
+                logger.warning("insert_received_fax: WINMAIL_RECEIVED has no recognisable columns")
+                return None
+
+            placeholders = ", ".join("?" * len(col_names))
+            sql_cols     = ", ".join(col_names)
+
+            # Try OUTPUT INSERTED.ID first (SQL Server 2005+); fall back for older versions
+            new_id = None
+            try:
+                cur = cn.cursor()
+                cur.execute(
+                    f"INSERT INTO dbo.WINMAIL_RECEIVED ({sql_cols}) "
+                    f"OUTPUT INSERTED.ID VALUES ({placeholders})",
+                    col_vals,
+                )
+                row = cur.fetchone()
+                new_id = row[0] if row else None
+            except Exception:
+                cur = cn.cursor()
+                cur.execute(
+                    f"INSERT INTO dbo.WINMAIL_RECEIVED ({sql_cols}) VALUES ({placeholders})",
+                    col_vals,
+                )
+                new_id = None  # Can't retrieve ID without OUTPUT clause
+
             cn.commit()
-            new_id = row[0] if row else None
             logger.info("WINMAIL_RECEIVED insert: id=%s file=%s", new_id, file_path)
             return new_id
     except Exception as e:
