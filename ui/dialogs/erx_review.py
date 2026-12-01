@@ -115,12 +115,6 @@ class ErxReviewDialog(ctk.CTkToplevel):
             corner_radius=6, command=self._submit,
         ).pack(side="right", padx=4)
 
-        ctk.CTkButton(
-            btns, text="💾  Save Correction",
-            width=150, height=34, font=("Segoe UI", 11),
-            fg_color=BRAND_PLUM, hover_color="#6a2f5c",
-            corner_radius=6, command=self._save_correction,
-        ).pack(side="right", padx=4)
 
     def _populate_vars(self) -> None:
         """Fill the form and OCR text box with parsed data."""
@@ -155,40 +149,6 @@ class ErxReviewDialog(ctk.CTkToplevel):
             self.after(0, self._on_done, xid)
 
         threading.Thread(target=_do_insert, daemon=True).start()
-
-    def _save_correction(self) -> None:
-        """Save the pharmacist's edited fields as a few-shot training example."""
-        corrected = {k: v.get().strip() for k, v in self._vars.items()}
-        ocr_text  = self.fields.get("raw_text", "")
-        if not ocr_text:
-            messagebox.showwarning(
-                "No OCR Text",
-                "No OCR text is available for this fax — cannot save a correction.",
-                parent=self,
-            )
-            return
-        try:
-            from ocr.feedback import save_correction, example_count
-            save_correction(
-                ocr_text=ocr_text,
-                original_fields=self.fields,
-                corrected_fields=corrected,
-            )
-            count = example_count()
-            messagebox.showinfo(
-                "Correction Saved",
-                f"Your corrections have been saved as a training example.\n\n"
-                f"The AI prescription parser now has {count} correction(s) saved.\n"
-                f"Future faxes will use these to improve extraction accuracy.",
-                parent=self,
-            )
-        except Exception as e:
-            logger.error("Could not save correction: %s", e)
-            messagebox.showerror(
-                "Save Failed",
-                f"Could not save the correction:\n{e}",
-                parent=self,
-            )
 
     def _on_done(self, xid) -> None:
         if xid is not None:

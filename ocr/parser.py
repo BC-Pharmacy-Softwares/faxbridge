@@ -1,14 +1,10 @@
 """Parse prescription fields from raw OCR text of a faxed prescription.
 
-Primary path:  Claude API (llm_parser) when an API key is configured.
-Fallback path: regex heuristics (always available, no network required).
-
 Returns a dict with best-effort extracted fields; all values may be empty
 strings — the reviewer dialog lets the pharmacist correct them before submit.
 """
 import logging
 import re
-from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -21,30 +17,8 @@ def _search(patterns: list[str], text: str, flags: int = re.IGNORECASE) -> str:
     return ""
 
 
-def parse_prescription(text: str, config=None) -> dict:
-    """Extract prescription fields from OCR text.
-
-    If ``config`` has a ``claude_api_key``, the Claude API is tried first.
-    Falls back to the regex parser automatically on any failure.
-    """
-    if config is not None:
-        api_key = getattr(config, "claude_api_key", "")
-        model   = getattr(config, "claude_model", "claude-haiku-5-5")
-        if api_key:
-            try:
-                from ocr.llm_parser import parse_prescription_llm
-                from ocr.feedback import load_examples
-                examples = load_examples(limit=5)
-                fields = parse_prescription_llm(
-                    text, api_key=api_key, examples=examples, model=model
-                )
-                if fields:
-                    logger.debug("LLM parser succeeded; model=%s", model)
-                    return fields
-                logger.debug("LLM parser returned empty; falling back to regex")
-            except Exception as e:
-                logger.warning("LLM parser error (%s); falling back to regex", e)
-
+def parse_prescription(text: str) -> dict:
+    """Extract prescription fields from OCR text using regex heuristics."""
     return _regex_parse(text)
 
 

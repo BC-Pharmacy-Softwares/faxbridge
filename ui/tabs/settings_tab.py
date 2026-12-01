@@ -132,64 +132,6 @@ class SettingsTab(ctk.CTkScrollableFrame):
                            padx=10, pady=(0, 6), sticky="ew")
         self._ocr_log.grid_remove()  # hidden initially
 
-        # ── Claude API (optional LLM extraction) ─────────────────────────────
-        ctk.CTkFrame(f, height=1, fg_color=("gray75", "gray35")).grid(
-            row=4, column=0, columnspan=3, padx=10, pady=(2, 6), sticky="ew")
-
-        ctk.CTkLabel(
-            f,
-            text="Claude API (optional) — improves prescription field extraction with AI.\n"
-                 "Without it, the app uses regex heuristics.  Pharmacist corrections train\n"
-                 "the model automatically via few-shot learning.",
-            font=("", 10), text_color="gray", anchor="w", justify="left",
-        ).grid(row=5, column=0, columnspan=3, padx=10, pady=(0, 4), sticky="w")
-
-        self._field(f, "API Key", "claude_api_key",
-                    "sk-ant-api03-…  (leave blank to use regex only)", row=6)
-
-        ctk.CTkLabel(f, text="Model", width=170, anchor="w").grid(
-            row=7, column=0, padx=(10, 4), pady=7, sticky="w")
-        self._vars["claude_model"] = ctk.StringVar(
-            value=getattr(self.config, "claude_model", "claude-haiku-5-5"))
-        ctk.CTkOptionMenu(
-            f, variable=self._vars["claude_model"],
-            values=[
-                "claude-haiku-5-5",
-                "claude-sonnet-5-5",
-                "claude-opus-5-5",
-            ],
-            width=200,
-        ).grid(row=7, column=1, padx=(0, 10), pady=7, sticky="w")
-
-        # Install anthropic SDK button
-        install_row = ctk.CTkFrame(f, fg_color="transparent")
-        install_row.grid(row=8, column=0, columnspan=3, padx=10, pady=(0, 10), sticky="ew")
-        install_row.grid_columnconfigure(0, weight=1)
-
-        def _has_anthropic():
-            try:
-                import anthropic  # noqa: F401
-                return True
-            except ImportError:
-                return False
-
-        sdk_color = "#16A34A" if _has_anthropic() else "#DC2626"
-        sdk_label = "anthropic SDK — installed" if _has_anthropic() else "anthropic SDK — not installed"
-        self._anthropic_status_lbl = ctk.CTkLabel(
-            install_row, text=sdk_label,
-            font=("", 10, "bold"), text_color=sdk_color, anchor="w",
-        )
-        self._anthropic_status_lbl.grid(row=0, column=0, sticky="w")
-
-        self._anthropic_install_btn = ctk.CTkButton(
-            install_row,
-            text="Install anthropic SDK" if not _has_anthropic() else "Reinstall / Update",
-            width=190, height=28, font=("Segoe UI", 11),
-            fg_color="#49234F", hover_color="#6a2f5c",
-            corner_radius=6,
-            command=self._install_anthropic_sdk,
-        )
-        self._anthropic_install_btn.grid(row=0, column=1, padx=(8, 0), sticky="e")
 
     def _install_ocr_engine(self) -> None:
         """pip-install rapidocr-onnxruntime in a background thread, stream output to log."""
@@ -254,61 +196,6 @@ class SettingsTab(ctk.CTkScrollableFrame):
                 "Check the log for details.\n\n"
                 "You can also install it manually:\n"
                 "  pip install rapidocr-onnxruntime",
-            )
-
-    def _install_anthropic_sdk(self) -> None:
-        """pip-install the anthropic SDK in a background thread."""
-        self._anthropic_install_btn.configure(state="disabled", text="Installing…")
-        self._ocr_log.grid()
-        self._ocr_log.configure(state="normal")
-        self._ocr_log.delete("1.0", "end")
-        self._ocr_log.insert("end", "Installing anthropic SDK…\n")
-        self._ocr_log.configure(state="disabled")
-
-        def _run():
-            cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "anthropic"]
-            try:
-                proc = subprocess.Popen(
-                    cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-                for line in proc.stdout:
-                    self.after(0, self._append_log, line.rstrip())
-                proc.wait()
-                success = proc.returncode == 0
-            except Exception as e:
-                self.after(0, self._append_log, f"ERROR: {e}")
-                success = False
-            self.after(0, self._anthropic_install_done, success)
-
-        threading.Thread(target=_run, daemon=True).start()
-
-    def _anthropic_install_done(self, success: bool) -> None:
-        try:
-            import anthropic  # noqa: F401
-            installed = True
-        except ImportError:
-            installed = False
-
-        sdk_color = "#16A34A" if installed else "#DC2626"
-        sdk_label = "anthropic SDK — installed" if installed else "anthropic SDK — not installed"
-        self._anthropic_status_lbl.configure(text=sdk_label, text_color=sdk_color)
-        self._anthropic_install_btn.configure(
-            state="normal",
-            text="Reinstall / Update" if success else "Install anthropic SDK",
-        )
-        if success:
-            self._append_log("\n✓  anthropic SDK installed — Claude API parsing ready.")
-            messagebox.showinfo(
-                "anthropic SDK Installed",
-                "The anthropic SDK is installed.\n\n"
-                "Enter your Claude API key in the field above and save settings\n"
-                "to enable AI-powered prescription extraction.",
-            )
-        else:
-            self._append_log("\n✗  Installation failed — check log above.")
-            messagebox.showerror(
-                "Install Failed",
-                "Could not install the anthropic SDK.\n"
-                "You can install it manually:\n  pip install anthropic",
             )
 
     def _section_outbound(self) -> None:
