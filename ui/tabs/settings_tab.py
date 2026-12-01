@@ -124,34 +124,56 @@ class SettingsTab(ctk.CTkScrollableFrame):
         ).pack(fill="x", padx=6, pady=(16, 8))
 
     def _section_inbound(self) -> None:
-        self._header("INBOUND")
+        self._header("FAX FOLDERS")
         f = self._card()
-        self._field(f, "Inbound Fax Folder", "fax_receive_folder",
-                    r"C:\Users\User\Documents\Brother\Received", browse="folder", row=0)
-        self._field(f, "WinRx Fax Folder", "winrx_fax_folder",
-                    r"C:\WinRx\FaxIn", browse="folder", row=1)
 
-        # Save format selector
+        # ── Inbound ──────────────────────────────────────────────────────────
+        ctk.CTkLabel(
+            f, text="INBOUND", font=("", 10, "bold"), text_color="gray", anchor="w",
+        ).grid(row=0, column=0, columnspan=3, padx=10, pady=(8, 0), sticky="w")
+        self._field(f, "Inbound Fax Folder", "fax_receive_folder",
+                    r"C:\Users\User\Documents\Brother\Received", browse="folder", row=1)
+        self._field(f, "WinRx Fax Folder", "winrx_fax_folder",
+                    r"C:\WinRx\FaxIn", browse="folder", row=2)
+
+        # Save format
         ctk.CTkLabel(f, text="Save Format", width=170, anchor="w").grid(
-            row=2, column=0, padx=(10, 4), pady=7, sticky="w")
+            row=3, column=0, padx=(10, 4), pady=7, sticky="w")
         self._vars["save_format"] = ctk.StringVar(
             value=getattr(self.config, "save_format", "original"))
         ctk.CTkOptionMenu(
             f, variable=self._vars["save_format"],
             values=["original", "pdf", "tif"],
             width=160,
-        ).grid(row=2, column=1, padx=(0, 10), pady=7, sticky="w")
+        ).grid(row=3, column=1, padx=(0, 10), pady=7, sticky="w")
 
-        # Auto-copy toggle
         self._vars["auto_copy_inbound"] = ctk.BooleanVar(
             value=self.config.auto_copy_inbound)
         ctk.CTkCheckBox(
             f, text="Auto-copy on startup if folders are set",
             variable=self._vars["auto_copy_inbound"],
-        ).grid(row=3, column=0, columnspan=3, padx=10, pady=(4, 10), sticky="w")
+        ).grid(row=4, column=0, columnspan=3, padx=10, pady=(2, 6), sticky="w")
+
+        # ── Separator ─────────────────────────────────────────────────────────
+        ctk.CTkFrame(f, height=1, fg_color=("gray80", "gray30")).grid(
+            row=5, column=0, columnspan=3, padx=10, pady=(4, 0), sticky="ew")
+
+        # ── Outbound ─────────────────────────────────────────────────────────
+        ctk.CTkLabel(
+            f, text="OUTBOUND", font=("", 10, "bold"), text_color="gray", anchor="w",
+        ).grid(row=6, column=0, columnspan=3, padx=10, pady=(8, 0), sticky="w")
+        self._field(f, "Outgoing Fax Jobs Folder", "outgoing_fax_folder",
+                    r"D:\WinRX\pdf\FAXES\Outgoing Fax", browse="folder", row=7)
+
+        self._vars["auto_monitor_outgoing"] = ctk.BooleanVar(
+            value=getattr(self.config, "auto_monitor_outgoing", True))
+        ctk.CTkCheckBox(
+            f, text="Auto-start monitoring on launch",
+            variable=self._vars["auto_monitor_outgoing"],
+        ).grid(row=8, column=0, columnspan=3, padx=10, pady=(2, 10), sticky="w")
 
     def _section_winrx(self) -> None:
-        self._header("WINRX  (SQL Server + outgoing fax jobs)")
+        self._header("WINRX  (SQL Server connection)")
         f = self._card()
         self._field(f, "SQL Server", "sql_server",
                     r"SERVERNAME\SQLEXPRESS", row=0)
@@ -161,23 +183,13 @@ class SettingsTab(ctk.CTkScrollableFrame):
         # SQL Server credentials (optional — blank = Windows Authentication)
         ctk.CTkLabel(
             f,
-            text="SQL credentials (leave blank to use Windows Authentication)",
+            text="SQL credentials  (leave blank to use Windows Authentication)",
             font=("", 10), text_color="gray", anchor="w",
         ).grid(row=2, column=0, columnspan=3, padx=10, pady=(6, 0), sticky="w")
         self._field(f, "SQL Username", "sql_username",
                     "Leave blank for Windows Auth", row=3)
         self._field(f, "SQL Password", "sql_password",
                     "Leave blank for Windows Auth", row=4, password=True)
-
-        self._field(f, "Outgoing Fax Jobs Folder", "outgoing_fax_folder",
-                    r"D:\WinRX\pdf\FAXES\Outgoing Fax", browse="folder", row=5)
-
-        self._vars["auto_monitor_outgoing"] = ctk.BooleanVar(
-            value=getattr(self.config, "auto_monitor_outgoing", True))
-        ctk.CTkCheckBox(
-            f, text="Auto-start monitoring on launch",
-            variable=self._vars["auto_monitor_outgoing"],
-        ).grid(row=6, column=0, columnspan=3, padx=10, pady=(4, 10), sticky="w")
 
     def _section_ocr(self) -> None:
         self._header("OCR / eRx  (fax → electronic prescription)")
