@@ -75,17 +75,33 @@ def _load_spandsp() -> Optional[ctypes.CDLL]:
     """Find and load libspandsp; returns None if not installed."""
     candidates: list[str] = []
 
-    if platform.system() == "Darwin":
+    if platform.system() == "Windows":
+        # Bundled alongside the exe by the installer; also check vendor/ for dev runs.
+        if getattr(sys, "frozen", False):
+            base = Path(sys.executable).parent
+        else:
+            base = Path(__file__).parent.parent / "vendor"
+        # Register the directory so that spandsp's own MinGW dependencies resolve.
+        if hasattr(os, "add_dll_directory"):
+            for d in (base, base.parent):
+                if d.exists():
+                    try:
+                        os.add_dll_directory(str(d))
+                    except Exception:
+                        pass
+        for name in ("spandsp.dll", "libspandsp-2.dll", "libspandsp-0.dll"):
+            candidates.append(str(base / name))
+        candidates.append("spandsp.dll")  # fall back to PATH / system
+
+    elif platform.system() == "Darwin":
         for prefix in ("/opt/homebrew/lib", "/usr/local/lib"):
             candidates += [
                 f"{prefix}/libspandsp.dylib",
                 f"{prefix}/libspandsp.3.dylib",
             ]
         candidates += ["libspandsp.dylib", "libspandsp.3.dylib"]
-    elif platform.system() == "Linux":
-        candidates += ["libspandsp.so.2", "libspandsp.so"]
     else:
-        candidates += ["spandsp.dll"]
+        candidates += ["libspandsp.so.2", "libspandsp.so"]
 
     found = ctypes.util.find_library("spandsp")
     if found:
@@ -538,10 +554,15 @@ def check_dependencies() -> tuple[bool, str]:
     if get_spandsp() is not None:
         lines.append("✓ SpanDSP")
     else:
-        lines.append(
-            "✗ SpanDSP  "
-            "(macOS: brew install spandsp  |  Linux: apt install libspandsp-dev)"
-        )
+        if platform.system() == "Windows":
+            lines.append(
+                "✗ SpanDSP  (bundled since v1.4.4 — download the latest FaxBridge installer)"
+            )
+        else:
+            lines.append(
+                "✗ SpanDSP  "
+                "(macOS: brew install spandsp  |  Linux: apt install libspandsp-dev)"
+            )
         all_ok = False
 
     return all_ok, "\n".join(lines)

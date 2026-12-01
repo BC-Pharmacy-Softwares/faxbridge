@@ -9,8 +9,16 @@ Output: dist/FaxBridge/FaxBridge.exe  (folder-based distribution)
         dist/FaxBridge_onefile/FaxBridge.exe  (single-file, slower cold start)
 """
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules, collect_dynamic_libs
+import glob
+import platform
 
 block_cipher = None
+
+# SpanDSP + MinGW dependencies bundled by build.yml (Windows only)
+vendor_dlls = []
+if platform.system() == "Windows":
+    for f in glob.glob("vendor/*.dll"):
+        vendor_dlls.append((f, "."))
 
 # customtkinter ships its own theme/image assets — must be bundled
 ctk_datas = collect_data_files("customtkinter")
@@ -36,7 +44,7 @@ except Exception:
 a = Analysis(
     ["main.py"],
     pathex=[],
-    binaries=ort_bins,
+    binaries=ort_bins + vendor_dlls,
     datas=ctk_datas + rapidocr_datas + ort_datas + [("assets", "assets")],
     hiddenimports=[
         # watchdog Windows backend
