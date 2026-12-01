@@ -111,7 +111,6 @@ class SettingsTab(ctk.CTkScrollableFrame):
         self._section_ocr()
         self._section_training()
         self._section_outbound()
-        self._section_voip()
         self._section_company()
 
         # Save button
@@ -617,93 +616,83 @@ class SettingsTab(ctk.CTkScrollableFrame):
             command=self._on_method_change,
         ).grid(row=0, column=1, padx=(0, 10), pady=7, sticky="w")
 
-        # Fax Printer Name row (shown when "Printer" is selected)
-        self._printer_lbl = ctk.CTkLabel(f, text="Fax Printer Name", width=170, anchor="w")
-        self._printer_lbl.grid(row=1, column=0, padx=(10, 4), pady=7, sticky="w")
+        # ── Printer sub-frame ────────────────────────────────────────────────
+        self._printer_frame = ctk.CTkFrame(f, fg_color="transparent")
+        self._printer_frame.grid(row=1, column=0, columnspan=3, sticky="ew")
+        self._printer_frame.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(self._printer_frame, text="Fax Printer Name", width=170, anchor="w").grid(
+            row=0, column=0, padx=(10, 4), pady=7, sticky="w")
         self._vars["printer_name"] = ctk.StringVar(
             value=getattr(self.config, "printer_name", ""))
-        self._printer_entry = ctk.CTkEntry(
-            f, textvariable=self._vars["printer_name"],
-            placeholder_text="e.g. Fax  or  Canon Fax")
-        self._printer_entry.grid(row=1, column=1, padx=(0, 6), pady=7, sticky="ew")
-        self._printer_pick_btn = ctk.CTkButton(
-            f, text="Pick…", width=70, command=self._pick_printer)
-        self._printer_pick_btn.grid(row=1, column=2, padx=(0, 10), pady=7)
+        ctk.CTkEntry(self._printer_frame, textvariable=self._vars["printer_name"],
+                     placeholder_text="e.g. Fax  or  Canon Fax").grid(
+            row=0, column=1, padx=(0, 6), pady=7, sticky="ew")
+        ctk.CTkButton(self._printer_frame, text="Pick…", width=70,
+                      command=self._pick_printer).grid(row=0, column=2, padx=(0, 10), pady=7)
 
-        # Modem device row (shown when "Windows Fax" is selected)
-        self._modem_lbl = ctk.CTkLabel(f, text="Modem Device", width=170, anchor="w")
-        self._modem_lbl.grid(row=2, column=0, padx=(10, 4), pady=7, sticky="w")
+        # ── Windows Fax sub-frame ────────────────────────────────────────────
+        self._winfax_frame = ctk.CTkFrame(f, fg_color="transparent")
+        self._winfax_frame.grid(row=1, column=0, columnspan=3, sticky="ew")
+        self._winfax_frame.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(self._winfax_frame, text="Modem Device", width=170, anchor="w").grid(
+            row=0, column=0, padx=(10, 4), pady=7, sticky="w")
         self._vars["modem_fax_device_name"] = ctk.StringVar(
             value=getattr(self.config, "modem_fax_device_name", ""))
-        self._modem_entry = ctk.CTkEntry(
-            f, textvariable=self._vars["modem_fax_device_name"],
-            placeholder_text="e.g. CX11252  (leave blank for auto)")
-        self._modem_entry.grid(row=2, column=1, padx=(0, 6), pady=7, sticky="ew")
-        self._modem_detect_btn = ctk.CTkButton(
-            f, text="Detect…", width=70, command=self._detect_fax_devices)
-        self._modem_detect_btn.grid(row=2, column=2, padx=(0, 10), pady=7)
+        ctk.CTkEntry(self._winfax_frame, textvariable=self._vars["modem_fax_device_name"],
+                     placeholder_text="e.g. CX11252  (leave blank for auto)").grid(
+            row=0, column=1, padx=(0, 6), pady=7, sticky="ew")
+        ctk.CTkButton(self._winfax_frame, text="Detect…", width=70,
+                      command=self._detect_fax_devices).grid(row=0, column=2, padx=(0, 10), pady=7)
 
-        # SRFax credentials
-        ctk.CTkLabel(f, text="── SRFax credentials ──", width=170,
-                     text_color="gray", anchor="w").grid(
-            row=4, column=0, columnspan=3, padx=10, pady=(12, 2), sticky="w")
-        ctk.CTkLabel(f, text="Leave blank to auto-read from WinRx SRFAX table",
-                     font=("", 10), text_color="gray", anchor="w").grid(
-            row=5, column=0, columnspan=3, padx=10, pady=(0, 6), sticky="w")
+        # ── SRFax sub-frame ───────────────────────────────────────────────────
+        self._srfax_frame = ctk.CTkFrame(f, fg_color="transparent")
+        self._srfax_frame.grid(row=1, column=0, columnspan=3, sticky="ew")
+        self._srfax_frame.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(
+            self._srfax_frame,
+            text="Leave blank to auto-read from WinRx SRFAX table",
+            font=("", 10), text_color="gray", anchor="w",
+        ).grid(row=0, column=0, columnspan=3, padx=10, pady=(6, 0), sticky="w")
+        self._field(self._srfax_frame, "SRFax Access ID",   "srfax_access_id",  "",            row=1)
+        self._field(self._srfax_frame, "SRFax Password",    "srfax_access_pwd", "",            row=2, password=True)
+        self._field(self._srfax_frame, "Caller ID (fax #)", "srfax_caller_id",  "17805550101", row=3)
 
-        self._field(f, "SRFax Access ID",    "srfax_access_id",  "", row=6)
-        self._field(f, "SRFax Password",     "srfax_access_pwd", "", row=7)
-        self._field(f, "Caller ID (fax #)",  "srfax_caller_id",  "17805550101", row=8)
+        # ── VoIP sub-frame ────────────────────────────────────────────────────
+        self._voip_frame = ctk.CTkFrame(f, fg_color="transparent")
+        self._voip_frame.grid(row=1, column=0, columnspan=3, sticky="ew")
+        self._voip_frame.grid_columnconfigure(1, weight=1)
+        self._field(self._voip_frame, "SIP Server",   "voip_sip_server",  "sip.voip.ms",  row=0)
+        self._field(self._voip_frame, "SIP Port",     "voip_sip_port",    "5060",          row=1)
+        self._field(self._voip_frame, "Username",     "voip_username",    "",              row=2)
+        self._field(self._voip_frame, "Password",     "voip_password",    "",              row=3, password=True)
+        self._field(self._voip_frame, "From Number",  "voip_from_number", "17805550101",   row=4)
+        ctk.CTkLabel(
+            self._voip_frame,
+            text="Recommended: VoIP.ms (Canadian SIP provider) — supports real PSTN fax numbers",
+            font=("", 10), text_color="gray", anchor="w",
+        ).grid(row=5, column=0, columnspan=3, padx=10, pady=(2, 4), sticky="w")
+        ctk.CTkButton(
+            self._voip_frame, text="Check Dependencies", width=160,
+            command=self._check_voip_deps,
+        ).grid(row=6, column=0, columnspan=3, padx=10, pady=(4, 10), sticky="w")
 
         # Apply initial show/hide state
         self._on_method_change(display_val)
 
     def _on_method_change(self, value: str) -> None:
-        if not hasattr(self, "_printer_entry"):
+        if not hasattr(self, "_printer_frame"):
             return
-        is_printer = value == "Printer"
-        is_winfax = value == "Windows Fax"
-
-        # Show printer row only for Printer method
-        if is_printer:
-            self._printer_lbl.grid()
-            self._printer_entry.grid()
-            self._printer_pick_btn.grid()
-        else:
-            self._printer_lbl.grid_remove()
-            self._printer_entry.grid_remove()
-            self._printer_pick_btn.grid_remove()
-
-        # Show modem row only for Windows Fax method
-        if is_winfax:
-            self._modem_lbl.grid()
-            self._modem_entry.grid()
-            self._modem_detect_btn.grid()
-        else:
-            self._modem_lbl.grid_remove()
-            self._modem_entry.grid_remove()
-            self._modem_detect_btn.grid_remove()
-
-    def _section_voip(self) -> None:
-        self._header("VOIP  (SIP + T.30 over G.711 — requires pyVoIP + SpanDSP)")
-        f = self._card()
-
-        self._field(f, "SIP Server",    "voip_sip_server",  "sip.example.com", row=0)
-        self._field(f, "SIP Port",      "voip_sip_port",    "5060",             row=1)
-        self._field(f, "Username",      "voip_username",    "",                 row=2)
-        self._field(f, "Password",      "voip_password",    "",                 row=3)
-        self._field(f, "From Number",   "voip_from_number", "17805550101",      row=4)
-
-        ctk.CTkLabel(
-            f,
-            text="Free test accounts: sip2sip.info  •  Requires: pip install pyVoIP  and  brew install spandsp (macOS)",
-            font=("", 10), text_color="gray", anchor="w",
-        ).grid(row=5, column=0, columnspan=3, padx=10, pady=(2, 4), sticky="w")
-
-        ctk.CTkButton(
-            f, text="Check Dependencies", width=160,
-            command=self._check_voip_deps,
-        ).grid(row=6, column=0, columnspan=3, padx=10, pady=(4, 10), sticky="w")
+        frames = {
+            "Printer":     self._printer_frame,
+            "Windows Fax": self._winfax_frame,
+            "SRFax":       self._srfax_frame,
+            "VoIP":        self._voip_frame,
+        }
+        for method, frame in frames.items():
+            if method == value:
+                frame.grid()
+            else:
+                frame.grid_remove()
 
     def _check_voip_deps(self) -> None:
         from tkinter import messagebox
