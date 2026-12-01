@@ -13,15 +13,24 @@ except ImportError:
 
 
 def _conn(config):
-    """Return a pyodbc connection using config.sql_server / sql_database."""
+    """Return a pyodbc connection.
+
+    Uses SQL Server Authentication when sql_username is set;
+    falls back to Windows Authentication (Trusted_Connection) otherwise.
+    """
     server   = getattr(config, "sql_server",   r"localhost\SQLEXPRESS")
     database = getattr(config, "sql_database",  "winrxdata")
-    cs = (
+    username = getattr(config, "sql_username",  "").strip()
+    password = getattr(config, "sql_password",  "")
+    base = (
         f"DRIVER={{ODBC Driver 17 for SQL Server}};"
         f"SERVER={server};"
         f"DATABASE={database};"
-        "Trusted_Connection=yes;"
     )
+    if username:
+        cs = base + f"UID={username};PWD={password};"
+    else:
+        cs = base + "Trusted_Connection=yes;"
     return pyodbc.connect(cs, timeout=5)
 
 

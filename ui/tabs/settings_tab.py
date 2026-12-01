@@ -157,15 +157,27 @@ class SettingsTab(ctk.CTkScrollableFrame):
                     r"SERVERNAME\SQLEXPRESS", row=0)
         self._field(f, "Database", "sql_database",
                     "winrxdata", row=1)
+
+        # SQL Server credentials (optional — blank = Windows Authentication)
+        ctk.CTkLabel(
+            f,
+            text="SQL credentials (leave blank to use Windows Authentication)",
+            font=("", 10), text_color="gray", anchor="w",
+        ).grid(row=2, column=0, columnspan=3, padx=10, pady=(6, 0), sticky="w")
+        self._field(f, "SQL Username", "sql_username",
+                    "Leave blank for Windows Auth", row=3)
+        self._field(f, "SQL Password", "sql_password",
+                    "Leave blank for Windows Auth", row=4, password=True)
+
         self._field(f, "Outgoing Fax Jobs Folder", "outgoing_fax_folder",
-                    r"D:\WinRX\pdf\FAXES\Outgoing Fax", browse="folder", row=2)
+                    r"D:\WinRX\pdf\FAXES\Outgoing Fax", browse="folder", row=5)
 
         self._vars["auto_monitor_outgoing"] = ctk.BooleanVar(
             value=getattr(self.config, "auto_monitor_outgoing", True))
         ctk.CTkCheckBox(
             f, text="Auto-start monitoring on launch",
             variable=self._vars["auto_monitor_outgoing"],
-        ).grid(row=3, column=0, columnspan=3, padx=10, pady=(4, 10), sticky="w")
+        ).grid(row=6, column=0, columnspan=3, padx=10, pady=(4, 10), sticky="w")
 
     def _section_ocr(self) -> None:
         self._header("OCR / eRx  (fax → electronic prescription)")
@@ -759,6 +771,7 @@ class SettingsTab(ctk.CTkScrollableFrame):
         placeholder: str = "",
         browse: str = "",
         row: int = 0,
+        password: bool = False,
     ) -> None:
         ctk.CTkLabel(parent, text=label, width=170, anchor="w").grid(
             row=row, column=0, padx=(10, 4), pady=7, sticky="w")
@@ -766,7 +779,10 @@ class SettingsTab(ctk.CTkScrollableFrame):
         var = ctk.StringVar(value=getattr(self.config, key, ""))
         self._vars[key] = var
 
-        entry = ctk.CTkEntry(parent, textvariable=var, placeholder_text=placeholder)
+        entry = ctk.CTkEntry(
+            parent, textvariable=var, placeholder_text=placeholder,
+            show="●" if password else "",
+        )
         entry.grid(row=row, column=1, padx=(0, 6 if browse else 10), pady=7, sticky="ew")
 
         if browse:

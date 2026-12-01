@@ -41,6 +41,9 @@ class Config:
     # WinRx SQL Server connection
     sql_server:   str = r"localhost\SQLEXPRESS"
     sql_database: str = "winrxdata"
+    # Leave blank to use Windows Authentication (Trusted_Connection)
+    sql_username: str = ""
+    sql_password: str = ""
 
     # OCR / eRx
     ocr_enabled: bool = True
