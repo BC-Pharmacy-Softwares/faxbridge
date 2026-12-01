@@ -15,6 +15,7 @@ are filed into Sent/ or Failed/ once Windows Fax reports the final result.
 import json
 import logging
 import os
+import re
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -113,6 +114,12 @@ def parse_job(xml_path: Path) -> FaxJob:
         xml_path=xml_path,
         doc_path=doc,
     )
+
+
+def send_id_from_filename(name: str) -> str:
+    """WinRx names jobs after their Send ID, e.g. '1136faxfile.xml' → '1136'."""
+    m = re.match(r"\s*(\d+)", name)
+    return m.group(1) if m else ""
 
 
 def _move(path: Path, subfolder: Path) -> Path:
@@ -331,12 +338,9 @@ class WinRxMonitor:
                               fax_num: str = "") -> None:
         try:
             from db.winrx import update_send_status
-            stems = []
-            if doc_path:
-                stems.append(doc_path.stem)
-            if xml_path.stem not in stems:
-                stems.append(xml_path.stem)
-            update_send_status(self.config, stems, status, note, fax_num=fax_num)
+            stems = [s for s in (doc_path.stem if doc_path else "", xml_path.stem) if s]
+            update_send_status(self.config, send_id_from_filename(xml_path.name), status, note,
+                               fax_num=fax_num, stems=tuple(dict.fromkeys(stems)))
         except Exception as e:
             logger.warning("Could not update WinRx send status: %s", e)
 

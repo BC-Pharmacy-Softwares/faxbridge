@@ -66,6 +66,9 @@ class Config:
     # "" = none  |  "1" = long distance  |  "9" = outside line  |  "9,1" = outside + long distance
     fax_dial_prefix: str = ""
 
+    # Send Log "Clear Log": entries dated at or before this ISO timestamp are hidden
+    send_log_cleared_at: str = ""
+
 
     @classmethod
     def load(cls) -> "Config":

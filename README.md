@@ -132,7 +132,7 @@ PDFs with a text layer are read instantly. Image-only PDFs and TIFs need the OCR
 | **Inbound** | Log of files copied into WinRx; Start/Stop watching; Scan Now |
 | **WinRx Outgoing** | Log of fax jobs sent from WinRx's outgoing folder |
 | **Send Fax** | Send a fax manually: number, optional cover page, attachment |
-| **Send Log** | Sent-fax history with delivery status; **Resend** and **Check Delivery Status** |
+| **Send Log** | WinRx's sent-fax history (emails are hidden) with each fax's WinRx status. **Clear Log** hides the current entries without deleting anything from WinRx; **Show All** brings them back. |
 | **Settings** | All configuration |
 
 ### Training the OCR

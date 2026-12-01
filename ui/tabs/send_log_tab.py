@@ -48,6 +48,25 @@ def _status_style(text: str) -> tuple[str, str]:
     return _trunc(text, 16), BRAND_GRAY
 
 
+def _parse_date(value) -> Optional[datetime]:
+    if isinstance(value, datetime):
+        return value
+    raw = str(value or "").strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%m/%d/%Y %I:%M:%S %p",
+                "%m/%d/%Y %H:%M:%S", "%Y-%m-%d", "%m/%d/%Y"):
+        try:
+            return datetime.strptime(raw, fmt)
+        except ValueError:
+            pass
+    return None
+
+
+def _is_email(row: dict, status_col: Optional[str], name_col: Optional[str]) -> bool:
+    if status_col and _fmt_value(row.get(status_col)).lower() == "email":
+        return True
+    return bool(name_col) and "@" in _fmt_value(row.get(name_col))
+
+
 def _find_column(cols: list[str], role: str) -> Optional[str]:
     """Locate the real column that plays a role (date, name, fax...) by its name."""
     up = {c: c.upper() for c in cols}
@@ -135,9 +154,16 @@ class SendLogTab(ctk.CTkFrame):
 
         foot = ctk.CTkFrame(self, fg_color="transparent")
         foot.pack(fill="x", padx=14, pady=(0, 10))
+        outline = dict(height=28, font=("Segoe UI", 11), fg_color="transparent", border_width=1,
+                       border_color=("gray70", "gray50"), text_color=("gray30", "gray70"),
+                       hover_color=("gray88", "gray25"), corner_radius=6)
+        self._show_all_btn = ctk.CTkButton(foot, text="Show All", width=90,
+                                           command=self._show_all, **outline)
+        ctk.CTkButton(foot, text="Clear Log", width=100,
+                      command=self._clear_log, **outline).pack(side="right")
         self._cols_lbl = ctk.CTkLabel(foot, text="", anchor="w", justify="left",
                                       font=("Segoe UI", 9), text_color="gray50",
-                                      wraplength=760)
+                                      wraplength=700)
         self._cols_lbl.pack(side="left", fill="x", expand=True)
 
     def _show_message(self, text: str, color="gray50") -> None:
@@ -152,14 +178,32 @@ class SendLogTab(ctk.CTkFrame):
         def _load():
             from db.winrx import get_send_log
             try:
-                cols, rows = get_send_log(self.config)
+                cols, rows, schema = get_send_log(self.config)
             except Exception as e:
                 logger.warning("Send Log: could not read WINMAIL_SENDLOG: %s", e)
                 err = str(e)
                 self.after(0, self._show_error, err)
                 return
-            self.after(0, self._populate, cols, rows)
+            self.after(0, self._populate, cols, rows, schema)
         threading.Thread(target=_load, daemon=True).start()
+
+    def _clear_log(self) -> None:
+        """Hide everything listed now. Nothing is deleted from WinRx."""
+        self.config.send_log_cleared_at = datetime.now().isoformat(timespec="seconds")
+        self.config.save()
+        self.refresh()
+
+    def _show_all(self) -> None:
+        self.config.send_log_cleared_at = ""
+        self.config.save()
+        self.refresh()
+
+    def _cleared_at(self) -> Optional[datetime]:
+        try:
+            raw = getattr(self.config, "send_log_cleared_at", "")
+            return datetime.fromisoformat(raw) if raw else None
+        except ValueError:
+            return None
 
     def update_srfax_status(self, srfax_id: str, status: str) -> None:
         """Called by the background SRFax poller to update a fax's badge."""
@@ -202,14 +246,39 @@ class SendLogTab(ctk.CTkFrame):
                 used.add(col)
         return chosen[:_MAX_TEXT_COLS]
 
-    def _populate(self, cols: list[str], rows: list[dict]) -> None:
+    def _populate(self, cols: list[str], rows: list[dict], schema: Optional[dict] = None) -> None:
+        schema = schema or {}
         self._cols = cols
-        self._rows = rows
         self._roles = {r: _find_column(cols, r) for r in
                        ("date", "name", "fax", "subject", "message", "status", "file", "srfax")}
+        for role in ("status", "fax", "file"):
+            if schema.get(role):
+                self._roles[role] = schema[role]
+
+        faxes = [r for r in rows if not _is_email(r, self._roles["status"], self._roles["name"])]
+        cleared = self._cleared_at()
+        date_col = self._roles["date"]
+        if cleared and date_col:
+            visible = [r for r in faxes
+                       if (_parse_date(r.get(date_col)) or datetime.max) > cleared]
+        else:
+            visible = faxes
+        hidden = len(faxes) - len(visible)
+        self._rows = visible
+
         self._status_widgets.clear()
         self._row_count = 0
-        self._cols_lbl.configure(text=f"WINMAIL_SENDLOG columns: {', '.join(cols)}")
+        if hidden:
+            self._show_all_btn.pack(side="right", padx=(0, 6))
+        else:
+            self._show_all_btn.pack_forget()
+        values = schema.get("status_values") or []
+        self._cols_lbl.configure(
+            text=(f"{hidden} older fax(es) hidden by Clear Log.  " if hidden else "")
+                 + f"Status column: {self._roles['status'] or 'not found'}"
+                 + (f" ({', '.join(values[:8])})" if values else "")
+                 + f"  ·  Columns: {', '.join(cols)}")
+        rows = visible
 
         for w in self._hdr.winfo_children():
             w.destroy()

@@ -128,22 +128,82 @@ def _newest_first_column(cur, table: str, cols: list[str]) -> str:
     return cols[0]
 
 
-def get_send_log(config, limit: int = 200) -> tuple[list[str], list[dict]]:
-    """Return (column names, rows) from WINMAIL_SENDLOG, newest first.
+IN_PROGRESS = "Send in Progress"   # what WinRx writes when it queues a fax
 
-    Reads whatever columns the installed WinRx version has instead of assuming
-    names. Raises on connection or query errors so the caller can show them.
+
+def _first_col(cols: list[str], pred) -> Optional[str]:
+    return next((c for c in cols if pred(c.upper())), None)
+
+
+def _send_log_schema(cur) -> dict:
+    """Work out which WINMAIL_SENDLOG columns hold what.
+
+    WinRx versions differ: the status text ('Send in Progress', 'Email', ...)
+    may live in a column that isn't named STATUS, so it is found by content.
+    """
+    t = "WINMAIL_SENDLOG"
+    cols = _table_columns(cur, t)
+
+    identity = None
+    try:
+        cur.execute("SELECT name FROM sys.identity_columns WHERE object_id = OBJECT_ID(?)", f"dbo.{t}")
+        row = cur.fetchone()
+        identity = row[0] if row and row[0] in cols else None
+    except Exception as e:
+        logger.debug("identity lookup failed: %s", e)
+
+    status = _first_col(cols, lambda u: "STATUS" in u)
+    if not status:
+        for c in cols:
+            try:
+                cur.execute(f"SELECT TOP 1 1 FROM dbo.{t} WHERE CAST([{c}] AS NVARCHAR(200)) "
+                            f"IN (N'{IN_PROGRESS}', N'Email')")
+                if cur.fetchone():
+                    status = c
+                    break
+            except Exception:
+                continue  # binary/incompatible column types
+
+    status_values: list[str] = []
+    if status:
+        try:
+            cur.execute(f"SELECT TOP 25 CAST([{status}] AS NVARCHAR(200)) AS v, COUNT(*) AS n "
+                        f"FROM dbo.{t} GROUP BY CAST([{status}] AS NVARCHAR(200)) ORDER BY n DESC")
+            status_values = [str(r[0]) for r in cur.fetchall() if r[0] is not None]
+        except Exception as e:
+            logger.debug("status values lookup failed: %s", e)
+
+    send_id = (_first_col(cols, lambda u: u == "SENDID") or identity
+               or _first_col(cols, lambda u: u == "ID"))
+    schema = {
+        "columns": cols,
+        "order": identity or send_id or _newest_first_column(cur, t, cols),
+        "send_id": send_id,
+        "status": status,
+        "status_values": status_values,
+        "fax": _first_col(cols, lambda u: "FAX" in u and "SRFAX" not in u and "PHN" not in u),
+        "file": _first_col(cols, lambda u: "FILE" in u and "SRFAX" not in u),
+        "note": _first_col(cols, lambda u: u in ("NOTE", "NOTES")),
+    }
+    logger.info("WINMAIL_SENDLOG layout: %s", {k: v for k, v in schema.items() if k != "columns"})
+    logger.info("WINMAIL_SENDLOG columns: %s", ", ".join(cols))
+    return schema
+
+
+def get_send_log(config, limit: int = 200) -> tuple[list[str], list[dict], dict]:
+    """Return (column names, rows, layout) from WINMAIL_SENDLOG, newest first.
+
+    Raises on connection or query errors so the caller can show them.
     """
     if not HAS_PYODBC:
         raise RuntimeError("pyodbc is not installed")
     with _conn(config) as cn:
         cur = cn.cursor()
-        cols = _table_columns(cur, "WINMAIL_SENDLOG")
-        order = _newest_first_column(cur, "WINMAIL_SENDLOG", cols)
-        logger.info("WINMAIL_SENDLOG columns: %s (ordered by %s)", ", ".join(cols), order)
-        cur.execute(f"SELECT TOP {int(limit)} * FROM dbo.WINMAIL_SENDLOG ORDER BY [{order}] DESC")
+        schema = _send_log_schema(cur)
+        cur.execute(f"SELECT TOP {int(limit)} * FROM dbo.WINMAIL_SENDLOG "
+                    f"ORDER BY [{schema['order']}] DESC")
         names = [d[0] for d in cur.description]
-        return names, [dict(zip(names, row)) for row in cur.fetchall()]
+        return names, [dict(zip(names, row)) for row in cur.fetchall()], schema
 
 
 # ── Inbound fax insert ────────────────────────────────────────────────────────
@@ -267,71 +327,86 @@ def _count_pages(file_path: str) -> int:
 
 # ── Outgoing fax status ───────────────────────────────────────────────────────
 
-def update_send_status(config, filename_stems, status: str, note: str = "",
-                        fax_num: str = "") -> bool:
-    """Update the STATUS column in WINMAIL_SENDLOG for a job.
+def _digits(s) -> str:
+    return "".join(ch for ch in str(s or "") if ch.isdigit())
 
-    WinRx writes 'Send in Progress' when it queues a job; call this with
-    status='Sent' or status='Failed' after FaxBridge finishes sending.
 
-    Matching order (first hit wins):
-      1. FILENAME LIKE each stem in filename_stems
-      2. FAXNUM match on the most-recent 'Send in Progress' row (when fax_num given)
+def _same_fax(a, b) -> bool:
+    da, db_ = _digits(a)[-10:], _digits(b)[-10:]
+    return bool(da) and da == db_
 
-    Returns True if at least one row was updated.
+
+def update_send_status(config, send_id: str, status: str, note: str = "",
+                       fax_num: str = "", stems: tuple = ()) -> bool:
+    """Set WinRx's status for one fax in WINMAIL_SENDLOG (e.g. 'Sent' or 'Failed').
+
+    The row is found by Send ID (the number WinRx puts in the job file name,
+    e.g. 1136faxfile.xml → 1136). If that isn't available, the newest
+    'Send in Progress' row with the same file name or fax number is used.
+    A row is only changed while it still says 'Send in Progress' and, when
+    both are known, its fax number matches — so other rows are never touched.
+
+    Returns True if a row was updated.
     """
     if not HAS_PYODBC:
         return False
-    if isinstance(filename_stems, str):
-        filename_stems = [filename_stems]
-    note_clause = ", Note = ? " if note else ""
     try:
         with _conn(config) as cn:
             cur = cn.cursor()
+            s = _send_log_schema(cur)
+            st_col, key_col = s["status"], s["send_id"] or s["order"]
+            if not st_col:
+                logger.warning("update_send_status: could not find WinRx's status column in "
+                               "WINMAIL_SENDLOG (columns: %s)", ", ".join(s["columns"]))
+                return False
 
-            # Strategy 1: FILENAME LIKE stem
-            for stem in filename_stems:
-                if not stem:
-                    continue
-                like_val = f"%{stem}%"
-                params = [status] + ([note] if note else []) + [like_val]
-                cur.execute(
-                    f"UPDATE dbo.WINMAIL_SENDLOG SET STATUS = ? {note_clause}"
-                    f"WHERE FILENAME LIKE ?",
-                    params,
-                )
-                if cur.rowcount:
-                    cn.commit()
-                    logger.info("WinRx send status → %s matched FILENAME stem '%s' (%d row(s))",
-                                status, stem, cur.rowcount)
-                    return True
+            select = (f"SELECT [{key_col}], CAST([{st_col}] AS NVARCHAR(200))"
+                      + (f", [{s['fax']}]" if s["fax"] else ", NULL")
+                      + " FROM dbo.WINMAIL_SENDLOG")
+            in_progress = f"CAST([{st_col}] AS NVARCHAR(200)) = N'{IN_PROGRESS}'"
+            row, how = None, ""
 
-            # Strategy 2: fax number — update only the most-recent 'Send in Progress' row
-            fax_digits = "".join(c for c in (fax_num or "") if c.isdigit())
-            if fax_digits:
-                like_fax = f"%{fax_digits[-10:]}%"  # last 10 digits to handle country-code variants
-                params = [status] + ([note] if note else []) + [like_fax]
-                cur.execute(
-                    f"UPDATE dbo.WINMAIL_SENDLOG SET STATUS = ? {note_clause}"
-                    f"WHERE ID = ("
-                    f"  SELECT TOP 1 ID FROM dbo.WINMAIL_SENDLOG"
-                    f"  WHERE FAXNUM LIKE ? AND STATUS = 'Send in Progress'"
-                    f"  ORDER BY EntryDate DESC"
-                    f")",
-                    params,
-                )
-                if cur.rowcount:
-                    cn.commit()
-                    logger.info("WinRx send status → %s matched FAXNUM %s (%d row(s))",
-                                status, fax_digits, cur.rowcount)
-                    return True
+            sid = _digits(send_id)
+            if sid and s["send_id"]:
+                cur.execute(f"{select} WHERE [{s['send_id']}] = ?", int(sid))
+                row, how = cur.fetchone(), f"Send ID {sid}"
+            if row is None and s["file"]:
+                for stem in [x for x in stems if x]:
+                    cur.execute(f"{select} WHERE {in_progress} AND CAST([{s['file']}] AS NVARCHAR(400)) "
+                                f"LIKE ? ORDER BY [{s['order']}] DESC", f"%{stem}%")
+                    row = cur.fetchone()
+                    if row:
+                        how = f"file name '{stem}'"
+                        break
+            if row is None and s["fax"] and fax_num:
+                cur.execute(f"{select} WHERE {in_progress} ORDER BY [{s['order']}] DESC")
+                row = next((r for r in cur.fetchmany(50) if _same_fax(r[2], fax_num)), None)
+                how = f"fax number {fax_num}"
 
+            if row is None:
+                logger.warning("update_send_status: no WinRx row found (send_id=%s, fax=%s, stems=%s)",
+                               send_id, fax_num, stems)
+                return False
+            key, current, row_fax = row
+            if (current or "").strip() != IN_PROGRESS:
+                logger.info("update_send_status: %s already shows '%s' — left unchanged", how, current)
+                return False
+            if fax_num and row_fax and not _same_fax(row_fax, fax_num):
+                logger.warning("update_send_status: %s has fax %s but the job was sent to %s — "
+                               "left unchanged", how, row_fax, fax_num)
+                return False
+
+            sets, params = [f"[{st_col}] = ?"], [status]
+            if note and s["note"]:
+                sets.append(f"[{s['note']}] = ?")
+                params.append(note[:200])
+            cur.execute(f"UPDATE dbo.WINMAIL_SENDLOG SET {', '.join(sets)} WHERE [{key_col}] = ?",
+                        params + [key])
             cn.commit()
-            logger.warning("update_send_status: no row matched stems=%s fax=%s",
-                           filename_stems, fax_num)
-            return False
+            logger.info("WinRx status → '%s' for %s (%s = %s)", status, how, key_col, key)
+            return cur.rowcount > 0
     except Exception as e:
-        logger.warning("update_send_status(%s): %s", filename_stems, e)
+        logger.warning("update_send_status(send_id=%s): %s", send_id, e)
         return False
 
 
