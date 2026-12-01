@@ -219,15 +219,16 @@ def _count_pages(file_path: str) -> int:
 
 # ── Outgoing fax status ───────────────────────────────────────────────────────
 
-def update_send_status(config, filename_stems, status: str, note: str = "") -> bool:
-    """Update the STATUS column in WINMAIL_SENDLOG for a job matched by FILENAME.
+def update_send_status(config, filename_stems, status: str, note: str = "",
+                        fax_num: str = "") -> bool:
+    """Update the STATUS column in WINMAIL_SENDLOG for a job.
 
     WinRx writes 'Send in Progress' when it queues a job; call this with
     status='Sent' or status='Failed' after FaxBridge finishes sending.
 
-    filename_stems: a str or list[str] of stems to try in order (first match wins).
-    WINMAIL_SENDLOG.FILENAME stores the document path, so the document stem
-    should be passed first, with the XML stem as a fallback.
+    Matching order (first hit wins):
+      1. FILENAME LIKE each stem in filename_stems
+      2. FAXNUM match on the most-recent 'Send in Progress' row (when fax_num given)
 
     Returns True if at least one row was updated.
     """
@@ -235,26 +236,51 @@ def update_send_status(config, filename_stems, status: str, note: str = "") -> b
         return False
     if isinstance(filename_stems, str):
         filename_stems = [filename_stems]
+    note_clause = ", Note = ? " if note else ""
     try:
         with _conn(config) as cn:
             cur = cn.cursor()
-            sql = (
-                "UPDATE dbo.WINMAIL_SENDLOG "
-                "SET STATUS = ? "
-                + (", Note = ? " if note else "")
-                + "WHERE FILENAME LIKE ?"
-            )
+
+            # Strategy 1: FILENAME LIKE stem
             for stem in filename_stems:
+                if not stem:
+                    continue
                 like_val = f"%{stem}%"
                 params = [status] + ([note] if note else []) + [like_val]
-                cur.execute(sql, params)
-                rows = cur.rowcount
-                if rows:
+                cur.execute(
+                    f"UPDATE dbo.WINMAIL_SENDLOG SET STATUS = ? {note_clause}"
+                    f"WHERE FILENAME LIKE ?",
+                    params,
+                )
+                if cur.rowcount:
                     cn.commit()
-                    logger.info("WinRx send status → %s for %s (%d row(s))", status, stem, rows)
+                    logger.info("WinRx send status → %s matched FILENAME stem '%s' (%d row(s))",
+                                status, stem, cur.rowcount)
                     return True
+
+            # Strategy 2: fax number — update only the most-recent 'Send in Progress' row
+            fax_digits = "".join(c for c in (fax_num or "") if c.isdigit())
+            if fax_digits:
+                like_fax = f"%{fax_digits[-10:]}%"  # last 10 digits to handle country-code variants
+                params = [status] + ([note] if note else []) + [like_fax]
+                cur.execute(
+                    f"UPDATE dbo.WINMAIL_SENDLOG SET STATUS = ? {note_clause}"
+                    f"WHERE ID = ("
+                    f"  SELECT TOP 1 ID FROM dbo.WINMAIL_SENDLOG"
+                    f"  WHERE FAXNUM LIKE ? AND STATUS = 'Send in Progress'"
+                    f"  ORDER BY EntryDate DESC"
+                    f")",
+                    params,
+                )
+                if cur.rowcount:
+                    cn.commit()
+                    logger.info("WinRx send status → %s matched FAXNUM %s (%d row(s))",
+                                status, fax_digits, cur.rowcount)
+                    return True
+
             cn.commit()
-            logger.warning("update_send_status: no row matched any of %s", filename_stems)
+            logger.warning("update_send_status: no row matched stems=%s fax=%s",
+                           filename_stems, fax_num)
             return False
     except Exception as e:
         logger.warning("update_send_status(%s): %s", filename_stems, e)

@@ -205,7 +205,8 @@ class WinRxMonitor:
             _move(job.xml_path, sent_dir)
             if job.doc_path and job.doc_path.exists():
                 _move(job.doc_path, sent_dir)
-            self._update_winrx_status(xml_path, "Sent", doc_path=job.doc_path)
+            self._update_winrx_status(xml_path, "Sent",
+                                       doc_path=job.doc_path, fax_num=job.fax_num)
             if self.on_sent:
                 self.on_sent(job)
         except Exception as e:
@@ -214,21 +215,22 @@ class WinRxMonitor:
             _move(job.xml_path, failed_dir)
             if job.doc_path and job.doc_path.exists():
                 _move(job.doc_path, failed_dir)
-            self._update_winrx_status(xml_path, "Failed", str(e), doc_path=job.doc_path)
+            self._update_winrx_status(xml_path, "Failed", str(e),
+                                       doc_path=job.doc_path, fax_num=job.fax_num)
             if self.on_failed:
                 self.on_failed(job, str(e))
 
     def _update_winrx_status(self, xml_path: Path, status: str,
-                              note: str = "", doc_path: Optional[Path] = None) -> None:
+                              note: str = "", doc_path: Optional[Path] = None,
+                              fax_num: str = "") -> None:
         try:
             from db.winrx import update_send_status
-            # Prefer the document stem — WINMAIL_SENDLOG.FILENAME stores the document path
             stems = []
             if doc_path:
                 stems.append(doc_path.stem)
             if xml_path.stem not in stems:
                 stems.append(xml_path.stem)
-            update_send_status(self.config, stems, status, note)
+            update_send_status(self.config, stems, status, note, fax_num=fax_num)
         except Exception as e:
             logger.warning("Could not update WinRx send status: %s", e)
 
