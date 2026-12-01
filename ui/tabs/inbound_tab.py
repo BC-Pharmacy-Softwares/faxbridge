@@ -38,12 +38,14 @@ class InboundTab(ctk.CTkFrame):
         watcher_start_cb: Callable,
         watcher_stop_cb: Callable,
         push_cb: Callable | None = None,
+        scan_now_cb: Callable | None = None,
     ):
         super().__init__(master, fg_color="transparent")
         self.config = config
         self._watcher_start = watcher_start_cb
         self._watcher_stop  = watcher_stop_cb
         self._push_cb       = push_cb
+        self._scan_now_cb   = scan_now_cb
         self._watching      = False
         self._row_count     = 0
         self._build()
@@ -69,6 +71,18 @@ class InboundTab(ctk.CTkFrame):
             anchor="w", font=("Segoe UI", 12),
         )
         self._status_lbl.pack(side="left", fill="x", expand=True, pady=10)
+
+        self._scan_btn = ctk.CTkButton(
+            status_card,
+            text="Scan Now",
+            width=100, height=34,
+            font=("Segoe UI", 12),
+            fg_color=BRAND_AMBER, hover_color="#E6A000",
+            text_color=BRAND_DARK,
+            corner_radius=8,
+            command=self._scan_now,
+        )
+        self._scan_btn.pack(side="right", padx=(0, 6), pady=8)
 
         self._toggle_btn = ctk.CTkButton(
             status_card,
@@ -249,6 +263,10 @@ class InboundTab(ctk.CTkFrame):
             self._watcher_stop()
         else:
             self._watcher_start()
+
+    def _scan_now(self) -> None:
+        if self._scan_now_cb:
+            self._scan_now_cb()
 
     def _clear(self) -> None:
         self._row_count = 0

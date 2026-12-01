@@ -89,6 +89,69 @@ def get_send_log(config, limit: int = 200) -> list[dict]:
         return []
 
 
+# ── Inbound fax insert ────────────────────────────────────────────────────────
+
+def insert_received_fax(config, file_path: str, sender_name: str = "",
+                        sender_fax: str = "", note: str = "") -> Optional[int]:
+    """Insert a row into WINMAIL_RECEIVED so the fax appears in the Fax Inbox tab.
+
+    Called by FaxCopier after it copies a file to winrx_fax_folder.
+    Returns the new row ID, or None on failure.
+    """
+    if not HAS_PYODBC:
+        return None
+    try:
+        pages = _count_pages(file_path)
+    except Exception:
+        pages = 1
+    now = __import__("datetime").datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        with _conn(config) as cn:
+            cur = cn.cursor()
+            cur.execute(
+                "INSERT INTO dbo.WINMAIL_RECEIVED "
+                "(EntryDate, NAME, FAXNUM, PAGES, FILENAME, Unread, Note) "
+                "OUTPUT INSERTED.ID "
+                "VALUES (?, ?, ?, ?, ?, 1, ?)",
+                now, sender_name or "FaxBridge", sender_fax,
+                pages, file_path, note or "Copied by FaxBridge",
+            )
+            row = cur.fetchone()
+            cn.commit()
+            new_id = row[0] if row else None
+            logger.info("WINMAIL_RECEIVED insert: id=%s file=%s", new_id, file_path)
+            return new_id
+    except Exception as e:
+        logger.warning("insert_received_fax: %s", e)
+        return None
+
+
+def _count_pages(file_path: str) -> int:
+    """Return page count for a PDF or TIF file."""
+    p = file_path.lower()
+    if p.endswith(".pdf"):
+        try:
+            import fitz
+            with fitz.open(file_path) as doc:
+                return doc.page_count
+        except Exception:
+            return 1
+    if p.endswith((".tif", ".tiff")):
+        try:
+            from PIL import Image
+            img = Image.open(file_path)
+            count = 0
+            while True:
+                count += 1
+                img.seek(img.tell() + 1)
+        except EOFError:
+            pass
+        except Exception:
+            count = 1
+        return count
+    return 1
+
+
 # ── Outgoing fax status ───────────────────────────────────────────────────────
 
 def update_send_status(config, filename_stem: str, status: str, note: str = "") -> bool:

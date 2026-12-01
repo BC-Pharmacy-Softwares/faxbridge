@@ -178,6 +178,7 @@ class FaxBridgeApp(ctk.CTk):
             watcher_start_cb=self._start_watching,
             watcher_stop_cb=self._stop_watching,
             push_cb=self._manual_push,
+            scan_now_cb=self._scan_now,
         )
         self.inbound_tab.pack(fill="both", expand=True)
 
@@ -212,11 +213,19 @@ class FaxBridgeApp(ctk.CTk):
     # ── Watcher control ──────────────────────────────────────────────────────
 
     def _make_copier(self) -> FaxCopier:
+        def _on_copied(src: str, dest: str) -> None:
+            self.after(0, self.inbound_tab.add_log, src, dest, "Pushed")
+            # Insert into WINMAIL_RECEIVED so file appears in Fax Inbox tab
+            import threading
+            def _insert():
+                from db.winrx import insert_received_fax
+                insert_received_fax(self.config, dest)
+            threading.Thread(target=_insert, daemon=True).start()
+
         copier = FaxCopier(
             winrx_fax_folder=self.config.winrx_fax_folder,
             data_dir=DATA_DIR,
-            on_copied=lambda src, dest: self.after(
-                0, self.inbound_tab.add_log, src, dest, "Pushed"),
+            on_copied=_on_copied,
             on_error=lambda src, err: self.after(
                 0, self.inbound_tab.add_log, src, "", "Not Pushed", err),
             save_format=getattr(self.config, "save_format", "original"),
@@ -240,6 +249,41 @@ class FaxBridgeApp(ctk.CTk):
             else:
                 copier = self._copier
             copier.copy(_Path(src), force=True)
+
+        threading.Thread(target=_run, daemon=True).start()
+
+    def _scan_now(self) -> None:
+        """Manually scan the inbound folder and process any unprocessed files."""
+        import threading
+        from pathlib import Path as _Path
+        folder = self.config.fax_receive_folder
+        if not folder:
+            from tkinter import messagebox
+            messagebox.showwarning("Settings Required",
+                                   "Set the Inbound Fax Folder in Settings first.")
+            return
+
+        def _run():
+            extensions = {".pdf", ".tif", ".tiff"}
+            try:
+                paths = sorted(_Path(folder).iterdir())
+            except Exception as e:
+                self.after(0, lambda: __import__("tkinter.messagebox",
+                           fromlist=["messagebox"]).messagebox.showerror(
+                           "Scan Error", str(e)))
+                return
+            if not self._copier:
+                copier = self._make_copier()
+            else:
+                copier = self._copier
+            found = 0
+            for p in paths:
+                if p.is_file() and p.suffix.lower() in extensions:
+                    copier.copy(p, force=False)
+                    found += 1
+            if found == 0:
+                self.after(0, self.inbound_tab.add_log,
+                           folder, "", "No new files", "")
 
         threading.Thread(target=_run, daemon=True).start()
 
