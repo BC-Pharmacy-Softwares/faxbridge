@@ -253,12 +253,19 @@ def insert_received_fax(config, file_path: str, sender_name: str = "",
                     col_vals.append(val)
 
             # Optional columns — added only when present
+            import uuid as _uuid
             optionals = {
-                "name":   sender_name or "FaxBridge",
-                "faxnum": sender_fax,
-                "pages":  pages,
-                "unread": 1,
-                "note":   note or "Copied by FaxBridge",
+                "name":          sender_name or "FaxBridge",
+                "faxnum":        sender_fax,
+                "pages":         pages,
+                "unread":        1,
+                "note":          note or "Copied by FaxBridge",
+                # Columns WinRx always reads back as String — must not be NULL
+                "guid":          str(_uuid.uuid4()),
+                "srfaxid":       "",
+                "srfaxfilename": "",
+                "faxphn":        "",
+                "message":       "",
             }
             for col, val in optionals.items():
                 if col in cols:
