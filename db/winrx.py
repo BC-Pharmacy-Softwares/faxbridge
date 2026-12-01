@@ -100,26 +100,50 @@ def mark_read(config, fax_id: int) -> None:
 
 # ── Send log ──────────────────────────────────────────────────────────────────
 
-def get_send_log(config, limit: int = 200) -> list[dict]:
-    """Return rows from WINMAIL_SENDLOG, newest first.
+def _table_columns(cur, table: str) -> list[str]:
+    """Actual column names of dbo.<table>, in table order."""
+    cur.execute(f"SELECT TOP 0 * FROM dbo.[{table}]")
+    return [d[0] for d in cur.description]
 
-    Raises on connection or query errors so the caller can show them.
+
+def _newest_first_column(cur, table: str, cols: list[str]) -> str:
+    """Pick the column that best orders rows newest-first: identity, then an *ID, then a date."""
+    try:
+        cur.execute("SELECT name FROM sys.identity_columns WHERE object_id = OBJECT_ID(?)",
+                    f"dbo.{table}")
+        row = cur.fetchone()
+        if row and row[0] in cols:
+            return row[0]
+    except Exception as e:
+        logger.debug("identity lookup on %s failed: %s", table, e)
+    for c in cols:
+        if c.upper() in ("SENDID", "ID", "LOGID", "FAXID"):
+            return c
+    for c in cols:
+        if c.upper().endswith("ID") and "SRFAX" not in c.upper():
+            return c
+    for c in cols:
+        if "DATE" in c.upper():
+            return c
+    return cols[0]
+
+
+def get_send_log(config, limit: int = 200) -> tuple[list[str], list[dict]]:
+    """Return (column names, rows) from WINMAIL_SENDLOG, newest first.
+
+    Reads whatever columns the installed WinRx version has instead of assuming
+    names. Raises on connection or query errors so the caller can show them.
     """
     if not HAS_PYODBC:
         raise RuntimeError("pyodbc is not installed")
     with _conn(config) as cn:
         cur = cn.cursor()
-        cur.execute(
-            f"""
-            SELECT TOP {int(limit)}
-                ID, EntryDate, NAME, FAXNUM,
-                FILENAME, SRFaxID, SRFaxFileName
-            FROM dbo.WINMAIL_SENDLOG
-            ORDER BY ID DESC
-            """
-        )
-        cols = [d[0] for d in cur.description]
-        return [dict(zip(cols, row)) for row in cur.fetchall()]
+        cols = _table_columns(cur, "WINMAIL_SENDLOG")
+        order = _newest_first_column(cur, "WINMAIL_SENDLOG", cols)
+        logger.info("WINMAIL_SENDLOG columns: %s (ordered by %s)", ", ".join(cols), order)
+        cur.execute(f"SELECT TOP {int(limit)} * FROM dbo.WINMAIL_SENDLOG ORDER BY [{order}] DESC")
+        names = [d[0] for d in cur.description]
+        return names, [dict(zip(names, row)) for row in cur.fetchall()]
 
 
 # ── Inbound fax insert ────────────────────────────────────────────────────────
