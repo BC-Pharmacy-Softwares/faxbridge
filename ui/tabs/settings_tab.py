@@ -140,7 +140,23 @@ class SettingsTab(ctk.CTkScrollableFrame):
         self._ocr_log.configure(state="disabled")
 
         def _run():
-            cmd = [sys.executable, "-m", "pip", "install",
+            # When frozen by PyInstaller, sys.executable is the app .exe, not Python.
+            # Running it with -m pip would launch another FaxBridge instance instead of pip.
+            # Find the real Python interpreter from PATH in that case.
+            if getattr(sys, "frozen", False):
+                import shutil
+                python = shutil.which("python") or shutil.which("python3")
+                if not python:
+                    self.after(0, self._append_log,
+                               "ERROR: Python not found in PATH.\n"
+                               "Open a command prompt and run:\n"
+                               "  pip install rapidocr-onnxruntime")
+                    self.after(0, self._install_done, False)
+                    return
+            else:
+                python = sys.executable
+
+            cmd = [python, "-m", "pip", "install",
                    "--upgrade", "rapidocr-onnxruntime"]
             try:
                 proc = subprocess.Popen(
