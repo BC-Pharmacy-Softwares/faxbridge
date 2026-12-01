@@ -12,25 +12,50 @@ except ImportError:
     HAS_PYODBC = False
 
 
-def _conn(config):
-    """Return a pyodbc connection.
+_DRIVER_PREFERENCE = (
+    "ODBC Driver 18 for SQL Server",
+    "ODBC Driver 17 for SQL Server",
+    "ODBC Driver 13 for SQL Server",
+    "SQL Server Native Client 11.0",
+    "SQL Server",
+)
 
-    Uses SQL Server Authentication when sql_username is set;
-    falls back to Windows Authentication (Trusted_Connection) otherwise.
-    """
-    server   = getattr(config, "sql_server",   r"localhost\SQLEXPRESS")
-    database = getattr(config, "sql_database",  "winrxdata")
-    username = getattr(config, "sql_username",  "").strip()
-    password = getattr(config, "sql_password",  "")
-    base = (
-        f"DRIVER={{ODBC Driver 17 for SQL Server}};"
-        f"SERVER={server};"
-        f"DATABASE={database};"
+
+def pick_driver() -> str:
+    """Return the best SQL Server ODBC driver installed on this machine."""
+    installed = set(pyodbc.drivers()) if HAS_PYODBC else set()
+    for name in _DRIVER_PREFERENCE:
+        if name in installed:
+            return name
+    raise RuntimeError(
+        "No SQL Server ODBC driver installed. Install 'ODBC Driver 18 for SQL Server' from Microsoft. "
+        f"Found: {', '.join(sorted(installed)) or 'none'}"
     )
+
+
+def build_conn_str(server: str, database: str, username: str = "", password: str = "") -> str:
+    """SQL auth when username is set, otherwise Windows Authentication."""
+    driver = pick_driver()
+    cs = f"DRIVER={{{driver}}};SERVER={server};DATABASE={database};"
+    # Driver 18 encrypts by default and rejects SQL Express's self-signed cert
+    if driver.startswith("ODBC Driver 18"):
+        cs += "Encrypt=yes;TrustServerCertificate=yes;"
     if username:
-        cs = base + f"UID={username};PWD={password};"
+        pwd = password.replace("}", "}}")
+        cs += f"UID={username};PWD={{{pwd}}};"
     else:
-        cs = base + "Trusted_Connection=yes;"
+        cs += "Trusted_Connection=yes;"
+    return cs
+
+
+def _conn(config):
+    """Return a pyodbc connection using the configured server and credentials."""
+    cs = build_conn_str(
+        getattr(config, "sql_server",   r"localhost\SQLEXPRESS"),
+        getattr(config, "sql_database", "winrxdata"),
+        getattr(config, "sql_username", "").strip(),
+        getattr(config, "sql_password", ""),
+    )
     return pyodbc.connect(cs, timeout=5)
 
 

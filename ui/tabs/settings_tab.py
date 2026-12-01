@@ -1,3 +1,4 @@
+import logging
 import os
 import subprocess
 import sys
@@ -5,6 +6,8 @@ import threading
 import customtkinter as ctk
 from tkinter import filedialog, messagebox
 from typing import Callable, Optional
+
+logger = logging.getLogger(__name__)
 
 
 def _find_python(tab_ref=None) -> str | None:
@@ -195,7 +198,8 @@ class SettingsTab(ctk.CTkScrollableFrame):
         test_row.grid(row=5, column=0, columnspan=3, padx=10, pady=(6, 10), sticky="w")
 
         self._sql_status_lbl = ctk.CTkLabel(
-            test_row, text="", font=("Segoe UI", 11), anchor="w", width=320)
+            test_row, text="", font=("Segoe UI", 11), anchor="w", width=320,
+            wraplength=420, justify="left")
         self._sql_status_lbl.pack(side="left", padx=(0, 12))
 
         ctk.CTkButton(
@@ -211,34 +215,33 @@ class SettingsTab(ctk.CTkScrollableFrame):
 
         self._sql_status_lbl.configure(text="Connecting…", text_color=("gray50", "gray60"))
 
+        def _show(text: str, color: str) -> None:
+            self.after(0, lambda: self._sql_status_lbl.configure(text=text, text_color=color))
+
+        server   = self._vars["sql_server"].get().strip()
+        database = self._vars["sql_database"].get().strip()
+        username = self._vars["sql_username"].get().strip()
+        password = self._vars["sql_password"].get()
+
         def _run():
             try:
                 import pyodbc
-            except ImportError:
-                self.after(0, self._sql_status_lbl.configure,
-                           {"text": "✗  pyodbc not installed", "text_color": "#DC2626"})
+                from db.winrx import build_conn_str
+            except ImportError as e:
+                _show(f"✗  pyodbc not available: {e}", "#DC2626")
                 return
-
-            server   = self._vars.get("sql_server",   ctk.StringVar()).get().strip()
-            database = self._vars.get("sql_database", ctk.StringVar()).get().strip()
-            username = self._vars.get("sql_username", ctk.StringVar()).get().strip()
-            password = self._vars.get("sql_password", ctk.StringVar()).get()
-
-            base = (f"DRIVER={{ODBC Driver 17 for SQL Server}};"
-                    f"SERVER={server};DATABASE={database};")
-            cs = (base + f"UID={username};PWD={password};" if username
-                  else base + "Trusted_Connection=yes;")
             try:
+                cs = build_conn_str(server, database, username, password)
+                driver = cs.split("}")[0].removeprefix("DRIVER={")
                 cn = pyodbc.connect(cs, timeout=5)
                 cur = cn.cursor()
                 cur.execute("SELECT @@VERSION")
                 ver = (cur.fetchone() or ["?"])[0].split("\n")[0].strip()
                 cn.close()
-                self.after(0, self._sql_status_lbl.configure,
-                           {"text": f"✓  Connected  —  {ver}", "text_color": "#16A34A"})
+                _show(f"✓  Connected ({driver})  —  {ver[:60]}", "#16A34A")
             except Exception as e:
-                self.after(0, self._sql_status_lbl.configure,
-                           {"text": f"✗  {e}", "text_color": "#DC2626"})
+                logger.warning("SQL test connection failed: %s", e)
+                _show(f"✗  {str(e)[:180]}", "#DC2626")
 
         threading.Thread(target=_run, daemon=True).start()
 

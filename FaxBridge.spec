@@ -67,6 +67,8 @@ a = Analysis(
         "PIL.ImageWin",
         # PDF rendering
         "fitz",
+        # WinRx SQL Server
+        "pyodbc",
         # OCR — bundled so no install needed on target machine
         "rapidocr_onnxruntime",
         "onnxruntime",

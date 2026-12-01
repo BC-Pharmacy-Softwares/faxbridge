@@ -330,16 +330,17 @@ class SendLogTab(ctk.CTkFrame):
                     caller_id=caller_id, to_name=to_name,
                 )
                 if ok:
-                    self.after(0, badge.configure, {"fg_color": BRAND_GREEN})
-                    self.after(0, lbl.configure,   {"text": "Sent ✓"})
+                    self.after(0, lambda: (badge.configure(fg_color=BRAND_GREEN),
+                                           lbl.configure(text="Sent ✓")))
                 else:
-                    self.after(0, badge.configure, {"fg_color": BRAND_RED})
-                    self.after(0, lbl.configure,   {"text": "Failed ✕"})
+                    self.after(0, lambda: (badge.configure(fg_color=BRAND_RED),
+                                           lbl.configure(text="Failed ✕")))
                     self.after(0, messagebox.showerror, "Resend Failed", msg)
             except Exception as e:
-                self.after(0, badge.configure, {"fg_color": BRAND_RED})
-                self.after(0, lbl.configure,   {"text": "Error"})
-                self.after(0, messagebox.showerror, "Resend Error", str(e))
+                err = str(e)
+                self.after(0, lambda: (badge.configure(fg_color=BRAND_RED),
+                                       lbl.configure(text="Error")))
+                self.after(0, messagebox.showerror, "Resend Error", err)
 
         threading.Thread(target=_run, daemon=True).start()
 
