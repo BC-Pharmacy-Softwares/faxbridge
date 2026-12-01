@@ -215,11 +215,13 @@ class FaxBridgeApp(ctk.CTk):
     def _make_copier(self) -> FaxCopier:
         def _on_copied(src: str, dest: str) -> None:
             self.after(0, self.inbound_tab.add_log, src, dest, "Pushed")
-            # Insert into WINMAIL_RECEIVED so file appears in Fax Inbox tab
+            # Insert into WINMAIL_RECEIVED so file appears in Fax Inbox tab,
+            # then auto-refresh the Fax Inbox so the new row appears immediately.
             import threading
             def _insert():
                 from db.winrx import insert_received_fax
                 insert_received_fax(self.config, dest)
+                self.after(0, self.fax_inbox_tab.refresh)
             threading.Thread(target=_insert, daemon=True).start()
 
         copier = FaxCopier(
@@ -284,6 +286,8 @@ class FaxBridgeApp(ctk.CTk):
             if found == 0:
                 self.after(0, self.inbound_tab.add_log,
                            folder, "", "No new files", "")
+            else:
+                self.after(500, self.fax_inbox_tab.refresh)
 
         threading.Thread(target=_run, daemon=True).start()
 
