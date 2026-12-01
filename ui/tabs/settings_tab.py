@@ -1,7 +1,6 @@
 import subprocess
 import sys
 import threading
-import webbrowser
 import customtkinter as ctk
 from tkinter import filedialog, messagebox
 from typing import Callable, Optional
@@ -24,7 +23,6 @@ class SettingsTab(ctk.CTkScrollableFrame):
         self._section_outbound()
         self._section_voip()
         self._section_modem()
-        self._section_brother()
         self._section_company()
 
         # Save button
@@ -202,52 +200,56 @@ class SettingsTab(ctk.CTkScrollableFrame):
         self._header("OUTBOUND")
         f = self._card()
 
-        # Outbound method selector
+        # Migrate old stored values to new display names
+        _legacy = {"brother": "Printer", "winfax": "Printer",
+                   "modem": "Windows Fax", "srfax": "SRFax", "voip": "VoIP"}
+        stored = getattr(self.config, "outbound_method", "Printer")
+        display_val = _legacy.get(stored, stored)
+
         ctk.CTkLabel(f, text="Send Method", width=170, anchor="w").grid(
             row=0, column=0, padx=(10, 4), pady=7, sticky="w")
-        self._vars["outbound_method"] = ctk.StringVar(
-            value=getattr(self.config, "outbound_method", "brother"))
-        method_menu = ctk.CTkOptionMenu(
+        self._vars["outbound_method"] = ctk.StringVar(value=display_val)
+        ctk.CTkOptionMenu(
             f, variable=self._vars["outbound_method"],
-            values=["brother", "winfax", "modem", "srfax", "voip"],
+            values=["Printer", "SRFax", "Windows Fax", "VoIP"],
             width=200,
-        )
-        method_menu.grid(row=0, column=1, padx=(0, 10), pady=7, sticky="w")
+            command=self._on_method_change,
+        ).grid(row=0, column=1, padx=(0, 10), pady=7, sticky="w")
 
-        ctk.CTkLabel(
-            f,
-            text="brother = Brother PC-FAX  •  winfax = Windows Fax & Scan  •  modem = PCI/COM modem  •  srfax = Internet Fax  •  voip = SIP/VoIP",
-            font=("", 10), text_color="gray", anchor="w",
-        ).grid(row=1, column=0, columnspan=3, padx=10, pady=(0, 4), sticky="w")
-
-        # Printer name row with Pick button
+        # Printer name row (enabled only when "Printer" is selected)
         ctk.CTkLabel(f, text="Fax Printer Name", width=170, anchor="w").grid(
-            row=2, column=0, padx=(10, 4), pady=7, sticky="w")
+            row=1, column=0, padx=(10, 4), pady=7, sticky="w")
         self._vars["printer_name"] = ctk.StringVar(
-            value=getattr(self.config, "printer_name", "Brother PC-FAX v.3.2"))
-        ctk.CTkEntry(f, textvariable=self._vars["printer_name"]).grid(
-            row=2, column=1, padx=(0, 6), pady=7, sticky="ew")
-        ctk.CTkButton(f, text="Pick…", width=70,
-                      command=self._pick_printer).grid(
-            row=2, column=2, padx=(0, 10), pady=7)
-
-        ctk.CTkLabel(
-            f,
-            text="For 'winfax' set this to your Windows fax printer name (e.g. Fax, Canon Fax, etc.)",
-            font=("", 10), text_color="gray", anchor="w",
-        ).grid(row=3, column=0, columnspan=3, padx=10, pady=(0, 4), sticky="w")
+            value=getattr(self.config, "printer_name", ""))
+        self._printer_entry = ctk.CTkEntry(
+            f, textvariable=self._vars["printer_name"],
+            placeholder_text="e.g. Fax  or  Canon Fax")
+        self._printer_entry.grid(row=1, column=1, padx=(0, 6), pady=7, sticky="ew")
+        self._printer_pick_btn = ctk.CTkButton(
+            f, text="Pick…", width=70, command=self._pick_printer)
+        self._printer_pick_btn.grid(row=1, column=2, padx=(0, 10), pady=7)
 
         # SRFax credentials
         ctk.CTkLabel(f, text="── SRFax credentials ──", width=170,
                      text_color="gray", anchor="w").grid(
-            row=4, column=0, columnspan=3, padx=10, pady=(12, 2), sticky="w")
+            row=3, column=0, columnspan=3, padx=10, pady=(12, 2), sticky="w")
         ctk.CTkLabel(f, text="Leave blank to auto-read from WinRx SRFAX table",
                      font=("", 10), text_color="gray", anchor="w").grid(
-            row=5, column=0, columnspan=3, padx=10, pady=(0, 6), sticky="w")
+            row=4, column=0, columnspan=3, padx=10, pady=(0, 6), sticky="w")
 
-        self._field(f, "SRFax Access ID",    "srfax_access_id",  "", row=6)
-        self._field(f, "SRFax Password",     "srfax_access_pwd", "", row=7)
-        self._field(f, "Caller ID (fax #)",  "srfax_caller_id",  "17805550101", row=8)
+        self._field(f, "SRFax Access ID",    "srfax_access_id",  "", row=5)
+        self._field(f, "SRFax Password",     "srfax_access_pwd", "", row=6)
+        self._field(f, "Caller ID (fax #)",  "srfax_caller_id",  "17805550101", row=7)
+
+        # Apply initial enable/disable state
+        self._on_method_change(display_val)
+
+    def _on_method_change(self, value: str) -> None:
+        is_printer = value == "Printer"
+        state = "normal" if is_printer else "disabled"
+        if hasattr(self, "_printer_entry"):
+            self._printer_entry.configure(state=state)
+            self._printer_pick_btn.configure(state=state)
 
     def _section_voip(self) -> None:
         self._header("VOIP  (SIP + T.30 over G.711 — requires pyVoIP + SpanDSP)")
@@ -351,73 +353,6 @@ class SettingsTab(ctk.CTkScrollableFrame):
                 command=lambda n=d: _select(n),
             ).pack(fill="x", pady=3)
 
-    def _section_brother(self) -> None:
-        self._header("BROTHER DEVICE  (web settings — optional)")
-        f = self._card()
-
-        # IP address + Open Browser button
-        ctk.CTkLabel(f, text="Printer IP Address", width=170, anchor="w").grid(
-            row=0, column=0, padx=(10, 4), pady=7, sticky="w")
-        self._vars["brother_ip"] = ctk.StringVar(
-            value=getattr(self.config, "brother_ip", ""))
-        ctk.CTkEntry(f, textvariable=self._vars["brother_ip"],
-                     placeholder_text="e.g. 192.168.1.50").grid(
-            row=0, column=1, padx=(0, 6), pady=7, sticky="ew")
-        ctk.CTkButton(f, text="Open UI", width=70,
-                      command=self._open_brother_ui).grid(
-            row=0, column=2, padx=(0, 10), pady=7)
-
-        # Admin password (for Sync)
-        ctk.CTkLabel(f, text="Admin Password", width=170, anchor="w").grid(
-            row=1, column=0, padx=(10, 4), pady=7, sticky="w")
-        self._vars["brother_admin_pwd"] = ctk.StringVar(
-            value=getattr(self.config, "brother_admin_pwd", ""))
-        ctk.CTkEntry(f, textvariable=self._vars["brother_admin_pwd"],
-                     show="*", placeholder_text="leave blank if none").grid(
-            row=1, column=1, padx=(0, 10), pady=7, sticky="ew", columnspan=2)
-
-        # Fax Resolution
-        ctk.CTkLabel(f, text="Fax Resolution", width=170, anchor="w").grid(
-            row=2, column=0, padx=(10, 4), pady=7, sticky="w")
-        self._vars["fax_resolution"] = ctk.StringVar(
-            value=getattr(self.config, "fax_resolution", "standard"))
-        ctk.CTkOptionMenu(
-            f, variable=self._vars["fax_resolution"],
-            values=["standard", "fine", "superfine"],
-            width=160,
-        ).grid(row=2, column=1, padx=(0, 10), pady=7, sticky="w")
-        ctk.CTkLabel(f, text="standard=200dpi  fine=300dpi  superfine=400dpi",
-                     font=("", 10), text_color="gray", anchor="w").grid(
-            row=3, column=0, columnspan=3, padx=10, pady=(0, 4), sticky="w")
-
-        # Real Time TX
-        self._vars["real_time_tx"] = ctk.BooleanVar(
-            value=getattr(self.config, "real_time_tx", False))
-        ctk.CTkCheckBox(
-            f, text="Real Time TX  (send fax page-by-page, no memory)",
-            variable=self._vars["real_time_tx"],
-        ).grid(row=4, column=0, columnspan=3, padx=10, pady=(4, 2), sticky="w")
-
-        # Auto Redial
-        self._vars["auto_redial"] = ctk.BooleanVar(
-            value=getattr(self.config, "auto_redial", True))
-        ctk.CTkCheckBox(
-            f, text="Auto Redial  (retry if line busy)",
-            variable=self._vars["auto_redial"],
-        ).grid(row=5, column=0, columnspan=3, padx=10, pady=(2, 4), sticky="w")
-
-        # Sync button
-        ctk.CTkButton(
-            f, text="Sync to Brother", width=140,
-            fg_color="#49234F", hover_color="#873D70",
-            command=self._sync_brother,
-        ).grid(row=6, column=0, columnspan=3, padx=10, pady=(8, 10), sticky="w")
-
-        ctk.CTkLabel(
-            f,
-            text="Sync pushes Resolution, Real Time TX and Auto Redial to the printer's web interface.",
-            font=("", 10), text_color="gray", anchor="w",
-        ).grid(row=7, column=0, columnspan=3, padx=10, pady=(0, 8), sticky="w")
 
     def _section_company(self) -> None:
         self._header("COMPANY  (cover page)")
@@ -486,53 +421,6 @@ class SettingsTab(ctk.CTkScrollableFrame):
         if self._save_cb:
             self._save_cb()
         messagebox.showinfo("Saved", "Settings saved successfully.")
-
-    def _open_brother_ui(self) -> None:
-        ip = self._vars["brother_ip"].get().strip()
-        if not ip:
-            messagebox.showwarning("No IP", "Enter the Brother printer IP address first.")
-            return
-        url = f"http://{ip}/"
-        webbrowser.open(url)
-
-    def _sync_brother(self) -> None:
-        ip = self._vars.get("brother_ip", ctk.StringVar()).get().strip()
-        if not ip:
-            messagebox.showwarning("No IP", "Enter the Brother printer IP address first.")
-            return
-        pwd = self._vars.get("brother_admin_pwd", ctk.StringVar()).get()
-        resolution_map = {"standard": "0", "fine": "1", "superfine": "2"}
-        res = resolution_map.get(self._vars["fax_resolution"].get(), "0")
-        rtx = "1" if self._vars["real_time_tx"].get() else "0"
-        redial = "1" if self._vars["auto_redial"].get() else "0"
-
-        def _do_sync():
-            try:
-                import urllib.request, urllib.parse
-                url = f"http://{ip}/fax/setupsend.html"
-                data = urllib.parse.urlencode({
-                    "FaxResolution": res,
-                    "Contrast": "0",
-                    "RealTimeTX": rtx,
-                    "AutoRedial": redial,
-                    "Submit": "Submit",
-                }).encode()
-                auth = urllib.request.HTTPPasswordMgrWithDefaultRealm()
-                auth.add_password(None, f"http://{ip}/", "admin", pwd)
-                handler = urllib.request.HTTPBasicAuthHandler(auth)
-                opener = urllib.request.build_opener(handler)
-                req = urllib.request.Request(url, data=data, method="POST")
-                resp = opener.open(req, timeout=8)
-                code = resp.getcode()
-                self.after(0, lambda: messagebox.showinfo(
-                    "Sync Complete", f"Brother settings updated (HTTP {code})."))
-            except Exception as e:
-                self.after(0, lambda err=str(e): messagebox.showerror(
-                    "Sync Failed",
-                    f"Could not reach the Brother web interface:\n{err}\n\n"
-                    "Use 'Open UI' to configure the printer manually."))
-
-        threading.Thread(target=_do_sync, daemon=True).start()
 
     def _pick_printer(self) -> None:
         try:

@@ -15,8 +15,8 @@ class Config:
     auto_copy_inbound: bool = True
 
     # Outbound
-    outbound_method: str = "brother"       # "brother" | "winfax" | "srfax"
-    printer_name: str = "Brother PC-FAX v.3.2"
+    outbound_method: str = "Printer"       # "Printer" | "SRFax" | "Windows Fax" | "VoIP"
+    printer_name: str = ""
 
     # SRFax (leave blank to use credentials from WinRx SRFAX table)
     srfax_access_id:  str = ""
@@ -55,12 +55,7 @@ class Config:
     # Modem (Windows Fax Service / FaxComEx)
     modem_fax_device_name: str = ""    # fragment of device name shown in Windows Fax and Scan
 
-    # Brother device (EWS web interface)
-    brother_ip: str = ""
-    brother_admin_pwd: str = ""
-    fax_resolution: str = "standard"   # standard | fine | superfine
-    real_time_tx: bool = False
-    auto_redial: bool = True
+    fax_resolution: str = "standard"   # standard | fine | superfine (Windows Fax modem)
 
 
     @classmethod

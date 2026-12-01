@@ -1,4 +1,4 @@
-"""Windows Fax & Scan sender.
+"""Windows Fax & Scan / Printer sender.
 
 Works with any fax printer registered in Windows: Canon, HP, modem-based fax,
 or Windows Fax virtual printer.  Uses the same GDI printing path as brother.py
@@ -10,9 +10,10 @@ dialog, the document is simply spooled to the printer; the fax number must be
 pre-programmed in the printer's address book or dialled manually.
 """
 import logging
+import threading
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 try:
     import win32gui
@@ -133,6 +134,39 @@ def _find_child_class(parent: int, class_names: tuple) -> Optional[int]:
 
     win32gui.EnumChildWindows(parent, _enum, None)
     return result[0] if result else None
+
+
+class WinFaxSender:
+    """Sender object for the 'Printer' outbound method.
+
+    Wraps the module-level send() in a thread so callers get an on_done callback.
+    """
+
+    def __init__(self, config):
+        self.config = config
+
+    def send(
+        self,
+        to_name: str,
+        to_fax: str,
+        file_path: str = "",
+        on_done: Optional[Callable[[bool, str], None]] = None,
+        **_kwargs,
+    ) -> None:
+        printer = self.config.printer_name or "Fax"
+        resolution = getattr(self.config, "fax_resolution", "standard")
+
+        def _run():
+            try:
+                send(file_path, to_fax, printer, resolution)
+                if on_done:
+                    on_done(True, f"Sent via printer '{printer}'")
+            except Exception as exc:
+                logger.exception("WinFaxSender error")
+                if on_done:
+                    on_done(False, str(exc))
+
+        threading.Thread(target=_run, daemon=True).start()
 
 
 def _send_keys_number(hwnd: int, fax_number: str) -> None:

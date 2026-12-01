@@ -69,7 +69,7 @@ class FaxBridgeApp(ctk.CTk):
             self.after(800, self._start_winrx_monitor)
 
         # Start SRFax status poller
-        if config.outbound_method == "srfax":
+        if config.outbound_method in ("srfax", "SRFax"):
             self.after(1000, self._start_status_poller)
 
         # Check for updates after 3 s (non-blocking)
@@ -299,7 +299,7 @@ class FaxBridgeApp(ctk.CTk):
         logger.info("WinRx monitor stopped")
 
     def _make_sender(self):
-        if self.config.outbound_method == "srfax":
+        if self.config.outbound_method in ("srfax", "SRFax"):
             sender = SRFaxSender(self.config)
             # Patch send() to track the queue ID in the status poller
             _orig_send = sender.send
@@ -321,13 +321,15 @@ class FaxBridgeApp(ctk.CTk):
 
             sender.send = _patched_send
             return sender
-        if self.config.outbound_method == "modem":
+        if self.config.outbound_method in ("modem", "Windows Fax"):
             from outbound.modem import ModemSender
             return ModemSender(self.config)
-        if self.config.outbound_method == "voip":
+        if self.config.outbound_method in ("voip", "VoIP"):
             from outbound.voip import VoIPFaxSender
             return VoIPFaxSender(self.config)
-        return FaxSender(self.config)
+        # "Printer" and legacy "brother"/"winfax" values all use the printer sender
+        from outbound.winfax import WinFaxSender
+        return WinFaxSender(self.config)
 
     def _start_status_poller(self) -> None:
         if self._status_poller:
@@ -347,7 +349,7 @@ class FaxBridgeApp(ctk.CTk):
         if self._winrx_monitor and self._winrx_monitor.is_running:
             self._start_winrx_monitor()
         # Start or stop status poller depending on current outbound method
-        if self.config.outbound_method == "srfax":
+        if self.config.outbound_method in ("srfax", "SRFax"):
             self._start_status_poller()
         elif self._status_poller:
             self._status_poller.stop()
