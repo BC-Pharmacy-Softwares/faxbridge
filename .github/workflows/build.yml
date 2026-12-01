@@ -36,9 +36,9 @@ jobs:
       - name: Set up MSYS2 with SpanDSP
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
-          update: true
-          install: mingw-w64-x86_64-spandsp
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-spandsp
 
       - name: Bundle SpanDSP DLLs
         shell: msys2 {0}
@@ -46,7 +46,7 @@ jobs:
           set -e
           mkdir -p vendor
 
-          # Recursively copy a DLL and all its mingw64 dependencies
+          # Recursively copy a DLL and all its ucrt64 dependencies
           copy_deps() {
             local dll="$1"
             local name
@@ -55,13 +55,13 @@ jobs:
             cp "$dll" "vendor/$name"
             echo "  bundled: $name"
             ldd "$dll" 2>/dev/null \
-              | grep -oP '/mingw64/bin/\S+\.dll' \
+              | grep -oP '/ucrt64/bin/\S+\.dll' \
               | while read -r dep; do
                   [[ -f "$dep" ]] && copy_deps "$dep" || true
                 done
           }
 
-          copy_deps "/mingw64/bin/libspandsp-2.dll"
+          copy_deps "/ucrt64/bin/libspandsp-2.dll"
 
           # Rename so voip.py finds it as "spandsp.dll"
           [[ -f "vendor/libspandsp-2.dll" ]] && mv "vendor/libspandsp-2.dll" "vendor/spandsp.dll"
