@@ -535,12 +535,20 @@ class SettingsTab(ctk.CTkScrollableFrame):
             from ocr.parser import parse_prescription
             try:
                 text, method = extract_text(_Path(path))
+                if method.startswith("error:"):
+                    err_detail = method[6:].strip()
+                    self.after(0, messagebox.showerror, "OCR Failed",
+                               f"The OCR engine ran but could not process the file.\n\n"
+                               f"Error detail:\n{err_detail}\n\n"
+                               f"This usually means the OCR model files are missing from\n"
+                               f"this build. Download the latest FaxBridge installer from:\n"
+                               f"github.com/BC-Pharmacy-Softwares/faxbridge/releases")
+                    return
                 fields = parse_prescription(text, config=self.config)
                 fields["note"] = f"Test OCR ({method}): {_Path(path).name}"
                 self.after(0, self._open_review, fields, path)
             except Exception as e:
-                self.after(0, messagebox.showerror,
-                           "OCR Error", str(e))
+                self.after(0, messagebox.showerror, "OCR Error", str(e))
 
         threading.Thread(target=_run, daemon=True).start()
 

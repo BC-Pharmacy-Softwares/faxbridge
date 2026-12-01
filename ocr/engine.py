@@ -11,14 +11,12 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 
-def _rapidocr_model_dir() -> Path | None:
-    """When frozen by PyInstaller, models live under sys._MEIPASS."""
-    if getattr(sys, "frozen", False):
-        base = Path(getattr(sys, "_MEIPASS", ""))
-        candidate = base / "rapidocr_onnxruntime"
-        if candidate.exists():
-            return candidate
-    return None
+def _patch_rapidocr_path() -> None:
+    """When frozen by PyInstaller, rapidocr looks for models relative to its
+    __file__ inside sys._MEIPASS.  collect_data_files() puts them there, so
+    this is a no-op in a correctly built exe.  In a dev run __file__ is the
+    real site-packages path and models are already next to the .py files."""
+    pass  # no manual patching needed — RapidOCR uses __file__-relative paths
 
 
 def _has_rapidocr() -> bool:
@@ -70,15 +68,10 @@ def _rasterise_tif(path: Path) -> list:
 
 def _ocr_rapidocr(frames: list) -> str:
     from rapidocr_onnxruntime import RapidOCR
-    model_dir = _rapidocr_model_dir()
-    if model_dir:
-        # Frozen app: point each model to the bundled path explicitly
-        det = str(model_dir / "models" / "ch_PP-OCRv3_det_infer.onnx")
-        cls = str(model_dir / "models" / "ch_ppocr_mobile_v2.0_cls_infer.onnx")
-        rec = str(model_dir / "models" / "ch_PP-OCRv3_rec_infer.onnx")
-        engine = RapidOCR(det_model_path=det, cls_model_path=cls, rec_model_path=rec)
-    else:
-        engine = RapidOCR()
+    # Let RapidOCR find its own models relative to its package __file__.
+    # collect_data_files("rapidocr_onnxruntime") in the spec ensures the
+    # model files are placed next to the package code in sys._MEIPASS.
+    engine = RapidOCR()
     all_text = []
     for frame in frames:
         result, _ = engine(frame)
@@ -90,7 +83,8 @@ def _ocr_rapidocr(frames: list) -> str:
 def extract_text(path: Path) -> tuple[str, str]:
     """Return (text, method).
 
-    method is one of: 'pymupdf', 'rapidocr', 'not-installed', 'error', 'unsupported'.
+    method: 'pymupdf' | 'rapidocr' | 'not-installed' | 'error:<msg>' | 'unsupported'
+    The error variant embeds the exception message so callers can display it.
     """
     suffix = path.suffix.lower()
 
@@ -113,8 +107,8 @@ def extract_text(path: Path) -> tuple[str, str]:
             logger.debug("OCR via rapidocr (PDF): %s", path.name)
             return text, "rapidocr"
         except Exception as e:
-            logger.error("rapidocr failed: %s", e)
-            return "", "error"
+            logger.error("rapidocr PDF failed: %s", e)
+            return "", f"error: {e}"
 
     elif suffix in (".tif", ".tiff"):
         if not _has_rapidocr():
@@ -128,7 +122,7 @@ def extract_text(path: Path) -> tuple[str, str]:
             return text, "rapidocr"
         except Exception as e:
             logger.error("rapidocr TIF failed: %s", e)
-            return "", "error"
+            return "", f"error: {e}"
 
     return "", "unsupported"
 
