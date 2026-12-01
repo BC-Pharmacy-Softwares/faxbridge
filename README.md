@@ -111,7 +111,7 @@ With **Windows Fax**, the job waits in `InProgress\` while Windows dials and ret
 
 ### 5. Company details (cover page)
 
-Fill in **Company Name, Address, Phone, Fax**, and optionally a logo and sender name. These print on every cover page FaxBridge generates.
+Fill in **Company Name, Address, Phone, Fax**, and optionally a logo and sender name. These print on every cover page FaxBridge generates. The **Fax** number also appears in a "Please reply by fax to" box so clinics know where to send authorizations back. The cover page is drawn in solid black so it stays sharp on black-and-white fax machines.
 
 ### 6. OCR / eRx (optional)
 
