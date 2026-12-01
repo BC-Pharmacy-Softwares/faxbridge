@@ -127,6 +127,19 @@ class FaxBridgeApp(ctk.CTk):
             cursor="hand2",
         ).pack(side="right", padx=16, pady=10)
 
+        ctk.CTkButton(
+            hdr, text="? Help",
+            width=64, height=28,
+            font=("", 10),
+            fg_color="transparent",
+            border_width=1, border_color="#444060",
+            text_color="#877aa0",
+            hover_color="#2a1e35",
+            corner_radius=6,
+            cursor="hand2",
+            command=self._open_help,
+        ).pack(side="right", padx=(0, 8), pady=14)
+
         # Update banner (hidden until an update is found)
         self._update_bar = ctk.CTkFrame(self, height=36, corner_radius=0,
                                          fg_color=BRAND_PRIMARY)
@@ -451,6 +464,10 @@ class FaxBridgeApp(ctk.CTk):
     def _open_releases(self) -> None:
         url = getattr(self, "_update_url", updater.RELEASES_URL)
         webbrowser.open(url)
+
+    def _open_help(self) -> None:
+        from version import GITHUB_REPO
+        webbrowser.open(f"https://github.com/{GITHUB_REPO}#readme")
 
     # ── Window protocol ──────────────────────────────────────────────────────
 

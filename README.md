@@ -1,112 +1,221 @@
-# PharmAid FaxBridge
+# FaxBridge
 
-> Inbound & outbound fax management for WinRx pharmacies — by [PharmAid](https://www.pharmaid.ca)
-
-FaxBridge is a Windows desktop application that connects your Brother fax receive folder to WinRx and lets you send outbound faxes through Brother PC-FAX or SRFax cloud — all with PharmAid branding, professional cover pages, and automatic WinRx doctor lookup.
-
----
-
-## Download
-
-**[⬇ Download latest FaxBridge.exe →](https://github.com/BC-Pharmacy-Softwares/faxbridge/releases/latest)**
-
-> Windows 10 / 11 — no Python installation required
+**Inbound & outbound fax management for WinRx pharmacies.**  
+Built by [PharmAid](https://pharmaid.ca) · [Releases](https://github.com/BC-Pharmacy-Softwares/faxbridge/releases)
 
 ---
 
-## Features
+## What it does
 
-| Feature | Detail |
-|---|---|
-| **Inbound monitoring** | Watches Brother fax receive folder; copies PDF / TIF automatically to WinRx fax folder |
-| **Deduplication** | Name + size key prevents double-copies across restarts |
-| **Outbound (Brother)** | Prints to Brother PC-FAX v.3.2; auto-fills fax number + clicks Start |
-| **Outbound (SRFax)** | Sends via SRFax cloud API; reads credentials from WinRx SRFAX table or config |
-| **Cover page** | Professional PDF — your logo, company info, TO/FROM/RE/PAGES/NOTES grid |
-| **Doctor Lookup** | Queries WinRx DOCTOR table (DRFAX, DRSURNAME, DRGIVEN) in real time |
-| **System tray** | Runs silently; hides to tray on close |
-| **Settings** | Configurable folders, company details, logo, printer, SQL Server, SRFax credentials |
+FaxBridge sits between your fax source (Brother copier, Windows Fax modem, SRFax cloud) and WinRx, handling both directions automatically:
+
+| Direction | Flow |
+|-----------|------|
+| **Inbound** | Watches your fax receive folder → copies PDFs/TIFs into WinRx → inserts a row in `WINMAIL_RECEIVED` so the fax appears in the WinRx inbox |
+| **Outbound** | Watches WinRx's outgoing fax jobs folder → parses each XML job → sends the fax → updates the status in `WINMAIL_SENDLOG` |
+| **OCR → eRx** | Runs optical character recognition on inbound prescription faxes → pre-fills electronic prescription fields → pharmacist reviews and confirms in one click |
 
 ---
 
 ## Installation
 
-1. Download `FaxBridge.exe` from [Releases](https://github.com/pharmaid/faxbridge/releases/latest)
-2. Run the installer — no Python or dependencies required
-3. On first launch, go to **Settings** and configure:
-   - Brother inbound fax folder (e.g. `C:\Users\User\Documents\Brother\Received`)
-   - WinRx fax folder (e.g. `C:\WinRx\FaxIn`)
-   - Company name, address, phone, fax, logo
-   - Outbound method: **Brother PC-FAX** or **SRFax**
-4. Click **Save Settings**, then **Start Watching** on the Inbound tab
+### Requirements
 
-Config is stored at `%APPDATA%\FaxBridge\config.json`.  
-Logs are at `%APPDATA%\FaxBridge\faxbridge.log`.
+- Windows 10 / 11
+- WinRx installed and running
+- Python 3.11+ **or** the pre-built `FaxBridge.exe` from [Releases](https://github.com/BC-Pharmacy-Softwares/faxbridge/releases)
+- ODBC Driver 17 for SQL Server ([download](https://aka.ms/odbc17)) — required for WinRx SQL connectivity
 
----
+### Running from the .exe (recommended)
 
-## SRFax Setup
+1. Download `FaxBridge.exe` from the latest release.
+2. Place it anywhere (e.g. `C:\Program Files\PharmAid\FaxBridge\`).
+3. Double-click to launch. FaxBridge lives in the system tray.
+4. Open **Settings** and fill in the folders and SQL connection.
 
-FaxBridge reads SRFax credentials in this order:
-
-1. **Settings tab** — enter your SRFax Access ID, Password, and Caller ID directly
-2. **WinRx SRFAX table** — if the fields are left blank, FaxBridge reads  
-   `SRFAXSETTING1` (access_id), `SRFAXSETTING2` (access_pwd), `SRFAXSETTING3` (caller_id)  
-   from the WinRx database automatically
-
-Change **Send Method** in Settings → Outbound to `srfax` to enable cloud sending.
-
----
-
-## Building from source
-
-Requirements: Python 3.11+, Windows (for the Brother / win32 modules)
+### Running from source
 
 ```bash
-git clone https://github.com/BC-Pharmacy-Softwares/faxbridge.git
-cd faxbridge
 pip install -r requirements.txt
-python main.py          # run directly
-```
-
-To build the .exe:
-
-```bash
-build.bat               # installs deps + runs PyInstaller
-# output: dist\FaxBridge\FaxBridge.exe
-```
-
-Or use the GitHub Actions release workflow — push a tag `v*` to trigger an automatic build.
-
----
-
-## Architecture
-
-```
-faxbridge/
-├── main.py                 Entry point
-├── config.py               JSON config (AppData/FaxBridge/config.json)
-├── inbound/
-│   ├── watcher.py          watchdog observer (PDF/TIF/TIFF)
-│   └── copier.py           Copy + dedup (name:size key)
-├── outbound/
-│   ├── coverpage.py        reportlab PDF cover page
-│   ├── brother.py          Brother PC-FAX dialog automation (win32gui)
-│   ├── sender.py           Brother orchestrator (background thread)
-│   └── srfax.py            SRFax cloud API sender
-├── db/
-│   └── winrx.py            DOCTOR table lookup + SRFAX credentials
-└── ui/
-    ├── app.py              Main CTk window
-    ├── tray.py             pystray tray icon
-    └── tabs/
-        ├── inbound_tab.py
-        ├── outbound_tab.py
-        └── settings_tab.py
+python main.py
 ```
 
 ---
 
-## Powered by [PharmAid](https://www.pharmaid.ca)
+## First-time setup (Settings tab)
 
-> Digital healthcare intelligence for patients, pharmacists and healthcare professionals in BC.
+### INBOUND
+
+| Field | What to enter |
+|-------|---------------|
+| **Inbound Fax Folder** | The folder where your fax machine / copier drops received faxes (e.g. `D:\Inbound_Fax\Inbox`) |
+| **WinRx Fax Folder** | WinRx's inbound fax folder — where WinRx expects to find received faxes (e.g. `Z:\FAXES\Inbound fax`) |
+| **Save Format** | `original` keeps the file as-is; `pdf` converts TIFs to PDF; `tif` converts PDFs to TIF |
+| **Auto-copy on startup** | Tick to start watching automatically when FaxBridge launches |
+
+Click **Start Watching** on the Inbound tab to begin. The green dot confirms it is running.  
+Use **Scan Now** to process any files already in the folder without waiting for new arrivals.
+
+---
+
+### WINRX (SQL Server + outgoing fax jobs)
+
+| Field | What to enter |
+|-------|---------------|
+| **SQL Server** | Your WinRx SQL Server instance (e.g. `SERVERNAME\SQLEXPRESS`) |
+| **Database** | Usually `winrxdata` |
+| **Outgoing Fax Jobs Folder** | Where WinRx writes XML fax job files (e.g. `Z:\pdf\FAXES\Outgoing Fax`) |
+| **Auto-start monitoring** | Tick to watch this folder automatically on launch |
+
+WinRx uses Windows Authentication — no username/password needed as long as you are logged in as a Windows user that has access to the SQL Server.
+
+---
+
+### OCR / eRx (fax → electronic prescription)
+
+FaxBridge can read a received prescription fax and extract patient, drug, and prescriber information — ready to create an electronic prescription in WinRx in one click.
+
+| Setting | Purpose |
+|---------|---------|
+| **Enable 'OCR → eRx' button** | Shows the green OCR button in the Fax Inbox tab |
+| **Auto-run OCR on every incoming fax** | Opens the eRx review dialog automatically as each fax arrives (off by default) |
+
+**Text-layer PDFs** (most modern fax-to-email services) are read instantly with no extra install.  
+**Image-only PDFs and TIF files** (plain modem faxes, scanned paper) require the OCR engine:
+
+```
+Settings → OCR / eRx → Install OCR Engine
+```
+
+This installs `rapidocr-onnxruntime` (~30 MB, pure Python, no GPU needed).
+
+---
+
+### OCR TRAINING DATA
+
+The more you correct OCR results, the smarter FaxBridge gets — with **no data ever leaving your machine** (fully PIPA compliant).
+
+**How to train:**
+
+1. Open a fax in the **Fax Inbox** tab.
+2. Click **OCR → eRx** to run extraction.
+3. Correct any wrong fields in the review dialog.
+4. Click **Save as Training Sample** (amber button).
+
+After 3–5 corrections for a clinic's form, FaxBridge recognises that form and pre-fills it automatically.
+
+**Test OCR without waiting for a live fax:**
+
+```
+Settings → OCR Training Data → Test OCR on a File
+```
+
+Pick any existing PDF or TIF from your system. The OCR result opens in the review dialog so you can correct and save it as a training sample right away.
+
+**Training data location:**
+
+```
+%APPDATA%\FaxBridge\training\
+```
+
+This folder is **not touched by reinstalls or upgrades** — your training data persists automatically.
+
+**Moving to a new machine:**
+
+```
+Settings → OCR Training Data → Export Training Data   (saves a .zip)
+```
+
+Copy the zip to the new machine, then:
+
+```
+Settings → OCR Training Data → Import Training Data
+```
+
+Full accuracy from day one on the new system.
+
+---
+
+### OUTBOUND — Send Method
+
+| Method | When to use |
+|--------|-------------|
+| **Printer** | Print-to-fax printer (Windows Fax and Scan configured as a fax printer) |
+| **SRFax** | Cloud fax via srfax.com — enter your SRFax credentials below |
+| **Windows Fax** | Modem connected to the PC running Windows Fax Service |
+| **VoIP** | SIP T.38 / T.30 over G.711 — requires pyVoIP and SpanDSP |
+
+---
+
+## Tabs at a glance
+
+| Tab | What it shows |
+|-----|---------------|
+| **Fax Inbox** | Received faxes from `WINMAIL_RECEIVED` with built-in PDF viewer and OCR → eRx button |
+| **Inbound** | Live log of files copied from the fax folder to WinRx; Start/Stop watching; Scan Now |
+| **WinRx Outgoing** | Live log of outbound fax jobs processed from the WinRx jobs folder |
+| **Send Fax** | Manual outbound fax — enter a number, attach a PDF, send directly |
+| **Send Log** | History of sent faxes from `WINMAIL_SENDLOG` |
+| **Settings** | All configuration |
+
+---
+
+## Troubleshooting
+
+### Fax Inbox shows "No faxes found"
+
+- Check that FaxBridge can reach SQL Server: verify the **SQL Server** and **Database** fields in Settings.
+- Make sure ODBC Driver 17 for SQL Server is installed.
+- Check `%APPDATA%\FaxBridge\faxbridge.log` for the exact error.
+
+### "Printer '' not found" when sending
+
+- Go to Settings → Outbound → **Fax Printer Name** and enter the exact name of your fax printer (e.g. `Fax`, `Brother MFC-xxxx`).
+- Run `Settings → Outbound → Pick…` to choose from installed printers.
+
+### WinRx still shows "Send in Progress"
+
+FaxBridge updates `WINMAIL_SENDLOG` after sending. If it stays stuck:
+- Confirm the **Outgoing Fax Jobs Folder** in Settings matches what WinRx writes to.
+- Check the log for `update_send_status` warnings.
+
+### Changing the inbound path has no effect
+
+Pull the latest update (v1.2.6+). Earlier versions required a restart after changing the path; this is fixed.
+
+### Multiple FaxBridge windows / tray icons
+
+Pull v1.2.8+. A single-instance lock now prevents this.
+
+### OCR opens a second FaxBridge window
+
+Pull v1.2.8+. The "Install OCR Engine" button in earlier versions accidentally launched the app again when running as a frozen .exe.
+
+---
+
+## Data & privacy
+
+- **All patient data stays on your machine.** FaxBridge never sends fax content, OCR text, or patient information to any external service.
+- OCR processing is local (`rapidocr-onnxruntime` runs on-device).
+- Training data is stored in `%APPDATA%\FaxBridge\training\` — local only.
+- The only outbound network request FaxBridge makes is an optional version-check to the GitHub releases API (no patient data, no PII).
+
+---
+
+## Log file
+
+```
+%APPDATA%\FaxBridge\faxbridge.log
+```
+
+Rotate or delete this file freely — FaxBridge recreates it on next launch.
+
+---
+
+## Version history
+
+See [Releases](https://github.com/BC-Pharmacy-Softwares/faxbridge/releases) for the full changelog.
+
+---
+
+*FaxBridge is developed and maintained by [PharmAid](https://pharmaid.ca) for BC community pharmacies.*
