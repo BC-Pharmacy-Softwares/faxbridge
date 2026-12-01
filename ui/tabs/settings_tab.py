@@ -822,7 +822,7 @@ class SettingsTab(ctk.CTkScrollableFrame):
     def _section_company(self) -> None:
         self._header("COMPANY  (cover page)")
         f = self._card()
-        self._field(f, "Company Name",   "company_name",    "Your Pharmacy Name",         row=0)
+        self._field(f, "Company Name",   "company_name",    "Your Pharmacy Name",       row=0)
         self._field(f, "Address",        "company_address", "123 Main St, Edmonton AB", row=1)
         self._field(f, "Phone",          "company_phone",   "780-555-0100",             row=2)
         self._field(f, "Fax",            "company_fax",     "780-555-0101",             row=3)
