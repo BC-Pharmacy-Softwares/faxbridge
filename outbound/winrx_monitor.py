@@ -19,7 +19,7 @@ from typing import Callable, Optional
 
 logger = logging.getLogger(__name__)
 
-DOC_EXTENSIONS = [".pdf", ".tif", ".tiff", ".PDF", ".TIF", ".TIFF"]
+DOC_EXTENSIONS = {".pdf", ".tif", ".tiff", ".PDF", ".TIF", ".TIFF"}
 
 
 @dataclass
@@ -34,17 +34,69 @@ class FaxJob:
     doc_path: Optional[Path]
 
 
-def _find_companion(xml_path: Path) -> Optional[Path]:
+def _find_companion(xml_path: Path, xml_filename_hint: str = "") -> Optional[Path]:
+    """Find the document (PDF/TIF) that accompanies an XML fax job.
+
+    Resolution order:
+    1. Explicit filename from the XML <FILENAME> tag (absolute or relative to xml folder)
+    2. Same stem as the XML with a document extension
+    3. Any document file in the same folder whose stem shares the most characters
+       with the XML stem (handles WinRx naming mismatches like 1126.pdf + 1126faxfile.xml)
+    4. If exactly one document file is in the folder, use it (unambiguous)
+    """
+    folder = xml_path.parent
+    stem = xml_path.stem
+
+    # 1. Explicit hint from XML
+    if xml_filename_hint:
+        candidate = Path(xml_filename_hint)
+        if not candidate.is_absolute():
+            candidate = folder / candidate
+        if candidate.exists() and candidate.suffix.lower().lstrip(".") in {"pdf", "tif", "tiff"}:
+            logger.debug("companion from XML FILENAME tag: %s", candidate)
+            return candidate
+
+    # 2. Same-stem lookup
     for ext in DOC_EXTENSIONS:
         p = xml_path.with_suffix(ext)
         if p.exists():
+            logger.debug("companion same-stem: %s", p)
             return p
-    return None
+
+    # 3+4. Scan folder
+    docs = [p for p in folder.iterdir()
+            if p.suffix in DOC_EXTENSIONS and p != xml_path]
+    if not docs:
+        logger.warning("No companion document found for %s", xml_path.name)
+        return None
+    if len(docs) == 1:
+        logger.info("companion (only file in folder): %s", docs[0].name)
+        return docs[0]
+
+    # Pick the doc whose stem shares the longest common prefix with the xml stem
+    def _score(p: Path) -> int:
+        s = p.stem
+        return sum(1 for a, b in zip(stem, s) if a == b)
+
+    best = max(docs, key=_score)
+    logger.info("companion (best stem match): %s", best.name)
+    return best
 
 
 def parse_job(xml_path: Path) -> FaxJob:
     tree = ET.parse(xml_path)
     root = tree.getroot()
+    # WinRx may include a FILENAME or ATTACHMENT tag pointing to the document
+    filename_hint = (
+        root.findtext("FILENAME") or
+        root.findtext("ATTACHMENT") or
+        root.findtext("DOCUMENT") or ""
+    ).strip()
+    doc = _find_companion(xml_path, filename_hint)
+    if doc:
+        logger.info("parse_job %s → doc: %s", xml_path.name, doc.name)
+    else:
+        logger.warning("parse_job %s → no companion document found", xml_path.name)
     return FaxJob(
         fax_num=(root.findtext("FAXNUM") or "").strip(),
         name=(root.findtext("NAME") or "").strip(),
@@ -53,7 +105,7 @@ def parse_job(xml_path: Path) -> FaxJob:
         note=(root.findtext("NOTE") or "").strip(),
         coversheet=(root.findtext("COVERSHEET") or "N").strip().upper() == "Y",
         xml_path=xml_path,
-        doc_path=_find_companion(xml_path),
+        doc_path=doc,
     )
 
 
