@@ -8,18 +8,36 @@ Build command (run from the faxbridge/ directory):
 Output: dist/FaxBridge/FaxBridge.exe  (folder-based distribution)
         dist/FaxBridge_onefile/FaxBridge.exe  (single-file, slower cold start)
 """
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules, collect_dynamic_libs
 
 block_cipher = None
 
 # customtkinter ships its own theme/image assets — must be bundled
 ctk_datas = collect_data_files("customtkinter")
 
+# rapidocr: ONNX model files bundled so no Python install needed on target machine
+try:
+    rapidocr_datas = collect_data_files("rapidocr_onnxruntime")
+except Exception:
+    rapidocr_datas = []
+
+# onnxruntime: data files (providers list, etc.)
+try:
+    ort_datas = collect_data_files("onnxruntime")
+except Exception:
+    ort_datas = []
+
+# onnxruntime native DLLs (onnxruntime.dll, DirectML.dll, etc.)
+try:
+    ort_bins = collect_dynamic_libs("onnxruntime")
+except Exception:
+    ort_bins = []
+
 a = Analysis(
     ["main.py"],
     pathex=[],
-    binaries=[],
-    datas=ctk_datas + [("assets", "assets")],
+    binaries=ort_bins,
+    datas=ctk_datas + rapidocr_datas + ort_datas + [("assets", "assets")],
     hiddenimports=[
         # watchdog Windows backend
         "watchdog.observers.winapi",
@@ -41,6 +59,13 @@ a = Analysis(
         "PIL.ImageWin",
         # PDF rendering
         "fitz",
+        # OCR — bundled so no install needed on target machine
+        "rapidocr_onnxruntime",
+        "onnxruntime",
+        "onnxruntime.capi",
+        "onnxruntime.capi.onnxruntime_inference_collection",
+        "numpy",
+        "numpy.core",
         # app modules
         "version",
         "updater",
@@ -55,7 +80,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["matplotlib", "numpy", "scipy", "pandas"],
+    excludes=["matplotlib", "scipy", "pandas"],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,

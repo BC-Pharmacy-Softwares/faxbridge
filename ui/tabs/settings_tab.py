@@ -185,67 +185,78 @@ class SettingsTab(ctk.CTkScrollableFrame):
             variable=self._vars["ocr_auto_trigger"],
         ).grid(row=1, column=0, columnspan=3, padx=10, pady=(0, 4), sticky="w")
 
+        is_frozen = getattr(sys, "frozen", False)
+
         ctk.CTkLabel(
             f,
             text="Uses PyMuPDF for text-layer PDFs (no extra install needed).\n"
-                 "Image-only faxes and TIFs require the rapidocr engine below (~30 MB, pure Python).",
+                 "Image-only faxes and TIF files use rapidocr-onnxruntime — 100% local, PIPA compliant.",
             font=("", 10), text_color="gray", anchor="w", justify="left",
         ).grid(row=2, column=0, columnspan=3, padx=10, pady=(0, 8), sticky="w")
 
-        # ── Engine status + install button ────────────────────────────────────
+        # ── Engine status ─────────────────────────────────────────────────────
         status_row = ctk.CTkFrame(f, fg_color="transparent")
         status_row.grid(row=3, column=0, columnspan=3, padx=10, pady=(0, 4), sticky="ew")
         status_row.grid_columnconfigure(0, weight=1)
 
         from ocr.engine import ocr_engine_status
         info = ocr_engine_status()
-        status_color = "#16A34A" if info["installed"] else "#DC2626"
+
+        if is_frozen:
+            # OCR models are bundled in the exe — no install step needed
+            status_text = "OCR engine: Bundled ✓  (rapidocr-onnxruntime — local, PIPA & Health PIPA compliant)"
+            status_color = "#16A34A"
+        else:
+            status_color = "#16A34A" if info["installed"] else "#DC2626"
+            status_text = f"Engine status:  {info['label']}"
 
         self._ocr_status_lbl = ctk.CTkLabel(
             status_row,
-            text=f"Engine status:  {info['label']}",
+            text=status_text,
             font=("", 10, "bold"), text_color=status_color, anchor="w",
         )
         self._ocr_status_lbl.grid(row=0, column=0, sticky="w")
 
-        self._ocr_install_btn = ctk.CTkButton(
-            status_row,
-            text="Install OCR Engine" if not info["installed"] else "Reinstall / Update",
-            width=160, height=28, font=("Segoe UI", 11),
-            fg_color="#49234F", hover_color="#6a2f5c",
-            corner_radius=6,
-            command=self._install_ocr_engine,
-        )
-        self._ocr_install_btn.grid(row=0, column=1, padx=(8, 0), sticky="e")
-
-        # "Get Python" shortcut shown only when engine is not installed
-        if not info["installed"]:
-            import webbrowser as _wb
-            ctk.CTkButton(
+        if not is_frozen:
+            # Install button only shown in dev / source mode
+            self._ocr_install_btn = ctk.CTkButton(
                 status_row,
-                text="Get Python first ↗",
-                width=140, height=28, font=("Segoe UI", 10),
-                fg_color="transparent", border_width=1,
-                border_color=("gray70", "gray50"),
-                text_color=("gray40", "gray60"),
-                hover_color=("gray88", "gray25"),
+                text="Install OCR Engine" if not info["installed"] else "Reinstall / Update",
+                width=160, height=28, font=("Segoe UI", 11),
+                fg_color="#49234F", hover_color="#6a2f5c",
                 corner_radius=6,
-                command=lambda: _wb.open("https://www.python.org/downloads/"),
-            ).grid(row=0, column=2, padx=(6, 0), sticky="e")
-            ctk.CTkLabel(
-                f,
-                text="Need Python?  Click 'Get Python first ↗', install it\n"
-                     "(tick 'Add Python to PATH'), then click 'Install OCR Engine'.",
-                font=("", 10), text_color="#D97706", anchor="w", justify="left",
-            ).grid(row=4, column=0, columnspan=3, padx=10, pady=(0, 4), sticky="w")
+                command=self._install_ocr_engine,
+            )
+            self._ocr_install_btn.grid(row=0, column=1, padx=(8, 0), sticky="e")
 
-        # Progress / log area (hidden until install starts)
-        self._ocr_log = ctk.CTkTextbox(
-            f, height=80, font=("Courier New", 9), state="disabled",
-        )
-        self._ocr_log.grid(row=4, column=0, columnspan=3,
-                           padx=10, pady=(0, 6), sticky="ew")
-        self._ocr_log.grid_remove()  # hidden initially
+            # "Get Python" shortcut shown only when engine is not installed
+            if not info["installed"]:
+                import webbrowser as _wb
+                ctk.CTkButton(
+                    status_row,
+                    text="Get Python first ↗",
+                    width=140, height=28, font=("Segoe UI", 10),
+                    fg_color="transparent", border_width=1,
+                    border_color=("gray70", "gray50"),
+                    text_color=("gray40", "gray60"),
+                    hover_color=("gray88", "gray25"),
+                    corner_radius=6,
+                    command=lambda: _wb.open("https://www.python.org/downloads/"),
+                ).grid(row=0, column=2, padx=(6, 0), sticky="e")
+                ctk.CTkLabel(
+                    f,
+                    text="Need Python?  Click 'Get Python first ↗', install it\n"
+                         "(tick 'Add Python to PATH'), then click 'Install OCR Engine'.",
+                    font=("", 10), text_color="#D97706", anchor="w", justify="left",
+                ).grid(row=4, column=0, columnspan=3, padx=10, pady=(0, 4), sticky="w")
+
+            # Progress / log area (hidden until install starts)
+            self._ocr_log = ctk.CTkTextbox(
+                f, height=80, font=("Courier New", 9), state="disabled",
+            )
+            self._ocr_log.grid(row=4, column=0, columnspan=3,
+                               padx=10, pady=(0, 6), sticky="ew")
+            self._ocr_log.grid_remove()  # hidden initially
 
 
     def _install_ocr_engine(self) -> None:

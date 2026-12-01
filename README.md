@@ -213,12 +213,21 @@ Pull v1.2.8+. The "Install OCR Engine" button in earlier versions accidentally l
 
 ---
 
-## Data & privacy
+## Privacy & compliance
 
-- **All patient data stays on your machine.** FaxBridge never sends fax content, OCR text, or patient information to any external service.
-- OCR processing is local (`rapidocr-onnxruntime` runs on-device).
-- Training data is stored in `%APPDATA%\FaxBridge\training\` — local only.
-- The only outbound network request FaxBridge makes is an optional version-check to the GitHub releases API (no patient data, no PII).
+FaxBridge is designed for use in BC community pharmacies and is built to comply with the **Personal Information Protection Act (PIPA)** and **BC's Health Information Management guidelines**.
+
+| What stays on your machine | Detail |
+|---------------------------|--------|
+| **Fax content** | Never transmitted — files are copied locally only |
+| **OCR text** | Extracted on-device using `rapidocr-onnxruntime` (bundled in the app) |
+| **Prescription fields** | Parsed locally — no cloud AI, no external API |
+| **Training data** | Stored in `%APPDATA%\FaxBridge\training\` — local only |
+| **Patient information** | Never leaves the pharmacy's machine |
+
+The only outbound network request FaxBridge ever makes is an optional **version check** to the GitHub releases API — no patient data, no prescription content, no PII is included.
+
+> **OCR engine:** `rapidocr-onnxruntime` (from [github.com/rapidai/rapidocr](https://github.com/rapidai/rapidocr)) is bundled directly in `FaxBridge.exe`. All optical character recognition runs on the local CPU with no internet connection required.
 
 ---
 

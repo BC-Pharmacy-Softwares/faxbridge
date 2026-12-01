@@ -10,6 +10,10 @@ REM Install / upgrade dependencies
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 
+REM Install OCR engine so its models are bundled into the exe
+REM (users on the target machine need no Python — OCR works out of the box)
+python -m pip install rapidocr-onnxruntime
+
 REM Run PyInstaller
 pyinstaller FaxBridge.spec --noconfirm
 

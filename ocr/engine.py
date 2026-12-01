@@ -1,14 +1,24 @@
 """OCR engine for received fax files.
 
 Fast path:  PyMuPDF text extraction (zero extra deps; works for text-layer PDFs).
-Fallback:   rapidocr-onnxruntime (pure Python, pip-installable, ~30 MB models).
-            Install via the Settings tab → OCR section, or:
-              pip install rapidocr-onnxruntime
+Fallback:   rapidocr-onnxruntime (bundled in the exe; pure Python ONNX models).
+            All processing is local — no data leaves the machine (PIPA compliant).
 """
 import logging
+import sys
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+
+def _rapidocr_model_dir() -> Path | None:
+    """When frozen by PyInstaller, models live under sys._MEIPASS."""
+    if getattr(sys, "frozen", False):
+        base = Path(getattr(sys, "_MEIPASS", ""))
+        candidate = base / "rapidocr_onnxruntime"
+        if candidate.exists():
+            return candidate
+    return None
 
 
 def _has_rapidocr() -> bool:
@@ -60,7 +70,15 @@ def _rasterise_tif(path: Path) -> list:
 
 def _ocr_rapidocr(frames: list) -> str:
     from rapidocr_onnxruntime import RapidOCR
-    engine = RapidOCR()
+    model_dir = _rapidocr_model_dir()
+    if model_dir:
+        # Frozen app: point each model to the bundled path explicitly
+        det = str(model_dir / "models" / "ch_PP-OCRv3_det_infer.onnx")
+        cls = str(model_dir / "models" / "ch_ppocr_mobile_v2.0_cls_infer.onnx")
+        rec = str(model_dir / "models" / "ch_PP-OCRv3_rec_infer.onnx")
+        engine = RapidOCR(det_model_path=det, cls_model_path=cls, rec_model_path=rec)
+    else:
+        engine = RapidOCR()
     all_text = []
     for frame in frames:
         result, _ = engine(frame)
