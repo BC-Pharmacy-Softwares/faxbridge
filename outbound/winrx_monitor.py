@@ -205,7 +205,7 @@ class WinRxMonitor:
             _move(job.xml_path, sent_dir)
             if job.doc_path and job.doc_path.exists():
                 _move(job.doc_path, sent_dir)
-            self._update_winrx_status(xml_path, "Sent")
+            self._update_winrx_status(xml_path, "Sent", doc_path=job.doc_path)
             if self.on_sent:
                 self.on_sent(job)
         except Exception as e:
@@ -214,14 +214,21 @@ class WinRxMonitor:
             _move(job.xml_path, failed_dir)
             if job.doc_path and job.doc_path.exists():
                 _move(job.doc_path, failed_dir)
-            self._update_winrx_status(xml_path, "Failed", str(e))
+            self._update_winrx_status(xml_path, "Failed", str(e), doc_path=job.doc_path)
             if self.on_failed:
                 self.on_failed(job, str(e))
 
-    def _update_winrx_status(self, xml_path: Path, status: str, note: str = "") -> None:
+    def _update_winrx_status(self, xml_path: Path, status: str,
+                              note: str = "", doc_path: Optional[Path] = None) -> None:
         try:
             from db.winrx import update_send_status
-            update_send_status(self.config, xml_path.stem, status, note)
+            # Prefer the document stem — WINMAIL_SENDLOG.FILENAME stores the document path
+            stems = []
+            if doc_path:
+                stems.append(doc_path.stem)
+            if xml_path.stem not in stems:
+                stems.append(xml_path.stem)
+            update_send_status(self.config, stems, status, note)
         except Exception as e:
             logger.warning("Could not update WinRx send status: %s", e)
 
@@ -258,7 +265,7 @@ class WinRxMonitor:
             if not files:
                 raise ValueError("No document to send (no cover page, no attachment)")
 
-            send_fax(
+            ok, msg = send_fax(
                 access_id=access_id,
                 access_pwd=access_pwd,
                 to_fax=job.fax_num,
@@ -266,6 +273,8 @@ class WinRxMonitor:
                 caller_id=caller_id,
                 to_name=job.name,
             )
+            if not ok:
+                raise RuntimeError(f"SRFax send failed: {msg}")
 
         elif method in ("winfax", "Printer"):
             from outbound import winfax

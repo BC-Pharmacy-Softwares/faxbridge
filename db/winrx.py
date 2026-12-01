@@ -219,38 +219,45 @@ def _count_pages(file_path: str) -> int:
 
 # ── Outgoing fax status ───────────────────────────────────────────────────────
 
-def update_send_status(config, filename_stem: str, status: str, note: str = "") -> bool:
+def update_send_status(config, filename_stems, status: str, note: str = "") -> bool:
     """Update the STATUS column in WINMAIL_SENDLOG for a job matched by FILENAME.
 
     WinRx writes 'Send in Progress' when it queues a job; call this with
     status='Sent' or status='Failed' after FaxBridge finishes sending.
 
+    filename_stems: a str or list[str] of stems to try in order (first match wins).
+    WINMAIL_SENDLOG.FILENAME stores the document path, so the document stem
+    should be passed first, with the XML stem as a fallback.
+
     Returns True if at least one row was updated.
     """
     if not HAS_PYODBC:
         return False
+    if isinstance(filename_stems, str):
+        filename_stems = [filename_stems]
     try:
         with _conn(config) as cn:
             cur = cn.cursor()
-            # Match on the stem of FILENAME (strip path and extension)
             sql = (
                 "UPDATE dbo.WINMAIL_SENDLOG "
                 "SET STATUS = ? "
                 + (", Note = ? " if note else "")
                 + "WHERE FILENAME LIKE ?"
             )
-            like_val = f"%{filename_stem}%"
-            params = [status] + ([note] if note else []) + [like_val]
-            cur.execute(sql, params)
-            rows = cur.rowcount
+            for stem in filename_stems:
+                like_val = f"%{stem}%"
+                params = [status] + ([note] if note else []) + [like_val]
+                cur.execute(sql, params)
+                rows = cur.rowcount
+                if rows:
+                    cn.commit()
+                    logger.info("WinRx send status → %s for %s (%d row(s))", status, stem, rows)
+                    return True
             cn.commit()
-            if rows:
-                logger.info("WinRx send status → %s for %s (%d row(s))", status, filename_stem, rows)
-            else:
-                logger.warning("update_send_status: no row matched FILENAME LIKE '%s'", filename_stem)
-            return rows > 0
+            logger.warning("update_send_status: no row matched any of %s", filename_stems)
+            return False
     except Exception as e:
-        logger.warning("update_send_status(%s): %s", filename_stem, e)
+        logger.warning("update_send_status(%s): %s", filename_stems, e)
         return False
 
 
