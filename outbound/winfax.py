@@ -43,7 +43,15 @@ def send(file_path: str, fax_number: str, printer_name: str, resolution: str = "
     if not IS_WINDOWS:
         raise RuntimeError("Windows Fax & Scan requires Windows (pywin32)")
 
-    logger.info("WinFax: spooling %s → printer '%s' (%s)", Path(file_path).name, printer_name, resolution)
+    # Always prefix with 1 for NANP dialling
+    digits = "".join(c for c in fax_number if c.isdigit())
+    if len(digits) == 10:
+        fax_number = "1" + digits
+    elif digits and not digits.startswith("1"):
+        fax_number = "1" + digits
+
+    logger.info("WinFax: spooling %s → printer '%s' (%s), to %s",
+                Path(file_path).name, printer_name, resolution, fax_number)
     print_file(file_path, printer_name, resolution=resolution)
 
     # Try to fill the Windows Fax "New Fax" dialog if it appears.
