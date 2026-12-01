@@ -6,7 +6,7 @@ on:
       - "v*"
 
 permissions:
-  contents: write   # needed to create/upload GitHub Releases
+  contents: write
 
 jobs:
   build:
@@ -21,7 +21,12 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install dependencies
+      - name: Get version from tag
+        id: version
+        shell: bash
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
+
+      - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
@@ -31,17 +36,19 @@ jobs:
       - name: Build exe with PyInstaller
         run: pyinstaller FaxBridge.spec --noconfirm
 
-      - name: Zip the build folder
-        run: |
-          Compress-Archive -Path dist\FaxBridge\* -DestinationPath dist\FaxBridge-${{ github.ref_name }}-windows.zip
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
 
-      - name: Create GitHub Release and upload assets
+      - name: Build installer with Inno Setup
+        run: |
+          iscc /DAppVersion=${{ steps.version.outputs.VERSION }} FaxBridge.iss
+
+      - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: "FaxBridge ${{ github.ref_name }}"
+          name: "FaxBridge v${{ steps.version.outputs.VERSION }}"
           draft: false
           prerelease: false
           generate_release_notes: true
           files: |
-            dist\FaxBridge-${{ github.ref_name }}-windows.zip
-            dist\FaxBridge\FaxBridge.exe
+            dist\FaxBridgeSetup-${{ steps.version.outputs.VERSION }}.exe
