@@ -1,9 +1,98 @@
+import os
 import subprocess
 import sys
 import threading
 import customtkinter as ctk
 from tkinter import filedialog, messagebox
 from typing import Callable, Optional
+
+
+def _find_python(tab_ref=None) -> str | None:
+    """Return the path to a usable Python interpreter.
+
+    Priority:
+      1. This process's sys.executable when NOT frozen (most reliable).
+      2. `py` — the Windows Python Launcher (always present alongside any
+         official python.org install).
+      3. Registry lookup for CPython 3.x installations.
+      4. PATH scan, skipping Microsoft Store stubs (they open the Store
+         instead of running Python).
+
+    If nothing is found, logs an error message via tab_ref and returns None.
+    """
+    # Not frozen: our own interpreter is correct
+    if not getattr(sys, "frozen", False):
+        return sys.executable
+
+    import shutil
+
+    # 1. Windows Python Launcher — most reliable on Windows
+    py_launcher = shutil.which("py")
+    if py_launcher and _is_real_python(py_launcher):
+        return py_launcher
+
+    # 2. Registry: HKLM/HKCU\SOFTWARE\Python\PythonCore\<ver>\InstallPath
+    try:
+        import winreg
+        for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            try:
+                base = winreg.OpenKey(hive, r"SOFTWARE\Python\PythonCore")
+                i = 0
+                while True:
+                    try:
+                        ver = winreg.EnumKey(base, i)
+                        try:
+                            key = winreg.OpenKey(base, rf"{ver}\InstallPath")
+                            path, _ = winreg.QueryValueEx(key, "ExecutablePath")
+                            if path and os.path.isfile(path) and _is_real_python(path):
+                                return path
+                        except OSError:
+                            pass
+                        i += 1
+                    except OSError:
+                        break
+            except OSError:
+                pass
+    except Exception:
+        pass
+
+    # 3. PATH scan — skip Microsoft Store stubs
+    for name in ("python3", "python"):
+        p = shutil.which(name)
+        if p and _is_real_python(p):
+            return p
+
+    # Nothing found
+    msg = (
+        "Python is not installed (or only the Microsoft Store stub was found).\n\n"
+        "Install Python from  https://python.org/downloads/\n"
+        "  ✓ Tick 'Add Python to PATH' during install\n\n"
+        "Then click 'Install OCR Engine' again, or run:\n"
+        "  pip install rapidocr-onnxruntime"
+    )
+    if tab_ref is not None:
+        tab_ref.after(0, tab_ref._append_log, msg)
+        tab_ref.after(0, tab_ref._install_done, False)
+    return None
+
+
+def _is_real_python(path: str) -> bool:
+    """Return True if path is a real Python interpreter, not a Store stub."""
+    # Microsoft Store stubs live under WindowsApps and exit with code 9009
+    # when called with --version without the Store shortcut.
+    store_marker = os.path.join(
+        os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WindowsApps"
+    )
+    if store_marker and path.lower().startswith(store_marker.lower()):
+        return False
+    try:
+        r = subprocess.run(
+            [path, "--version"],
+            capture_output=True, timeout=5,
+        )
+        return r.returncode == 0
+    except Exception:
+        return False
 
 
 class SettingsTab(ctk.CTkScrollableFrame):
@@ -148,21 +237,9 @@ class SettingsTab(ctk.CTkScrollableFrame):
         self._ocr_log.configure(state="disabled")
 
         def _run():
-            # When frozen by PyInstaller, sys.executable is the app .exe, not Python.
-            # Running it with -m pip would launch another FaxBridge instance instead of pip.
-            # Find the real Python interpreter from PATH in that case.
-            if getattr(sys, "frozen", False):
-                import shutil
-                python = shutil.which("python") or shutil.which("python3")
-                if not python:
-                    self.after(0, self._append_log,
-                               "ERROR: Python not found in PATH.\n"
-                               "Open a command prompt and run:\n"
-                               "  pip install rapidocr-onnxruntime")
-                    self.after(0, self._install_done, False)
-                    return
-            else:
-                python = sys.executable
+            python = _find_python(self)
+            if not python:
+                return  # _find_python already logged the error and called _install_done
 
             cmd = [python, "-m", "pip", "install",
                    "--upgrade", "rapidocr-onnxruntime"]
