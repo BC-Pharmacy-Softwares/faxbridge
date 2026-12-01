@@ -22,7 +22,6 @@ class SettingsTab(ctk.CTkScrollableFrame):
         self._section_ocr()
         self._section_outbound()
         self._section_voip()
-        self._section_modem()
         self._section_company()
 
         # Save button
@@ -216,9 +215,9 @@ class SettingsTab(ctk.CTkScrollableFrame):
             command=self._on_method_change,
         ).grid(row=0, column=1, padx=(0, 10), pady=7, sticky="w")
 
-        # Printer name row (enabled only when "Printer" is selected)
-        ctk.CTkLabel(f, text="Fax Printer Name", width=170, anchor="w").grid(
-            row=1, column=0, padx=(10, 4), pady=7, sticky="w")
+        # Fax Printer Name row (shown when "Printer" is selected)
+        self._printer_lbl = ctk.CTkLabel(f, text="Fax Printer Name", width=170, anchor="w")
+        self._printer_lbl.grid(row=1, column=0, padx=(10, 4), pady=7, sticky="w")
         self._vars["printer_name"] = ctk.StringVar(
             value=getattr(self.config, "printer_name", ""))
         self._printer_entry = ctk.CTkEntry(
@@ -229,27 +228,59 @@ class SettingsTab(ctk.CTkScrollableFrame):
             f, text="Pick…", width=70, command=self._pick_printer)
         self._printer_pick_btn.grid(row=1, column=2, padx=(0, 10), pady=7)
 
+        # Modem device row (shown when "Windows Fax" is selected)
+        self._modem_lbl = ctk.CTkLabel(f, text="Modem Device", width=170, anchor="w")
+        self._modem_lbl.grid(row=2, column=0, padx=(10, 4), pady=7, sticky="w")
+        self._vars["modem_fax_device_name"] = ctk.StringVar(
+            value=getattr(self.config, "modem_fax_device_name", ""))
+        self._modem_entry = ctk.CTkEntry(
+            f, textvariable=self._vars["modem_fax_device_name"],
+            placeholder_text="e.g. CX11252  (leave blank for auto)")
+        self._modem_entry.grid(row=2, column=1, padx=(0, 6), pady=7, sticky="ew")
+        self._modem_detect_btn = ctk.CTkButton(
+            f, text="Detect…", width=70, command=self._detect_fax_devices)
+        self._modem_detect_btn.grid(row=2, column=2, padx=(0, 10), pady=7)
+
         # SRFax credentials
         ctk.CTkLabel(f, text="── SRFax credentials ──", width=170,
                      text_color="gray", anchor="w").grid(
-            row=3, column=0, columnspan=3, padx=10, pady=(12, 2), sticky="w")
+            row=4, column=0, columnspan=3, padx=10, pady=(12, 2), sticky="w")
         ctk.CTkLabel(f, text="Leave blank to auto-read from WinRx SRFAX table",
                      font=("", 10), text_color="gray", anchor="w").grid(
-            row=4, column=0, columnspan=3, padx=10, pady=(0, 6), sticky="w")
+            row=5, column=0, columnspan=3, padx=10, pady=(0, 6), sticky="w")
 
-        self._field(f, "SRFax Access ID",    "srfax_access_id",  "", row=5)
-        self._field(f, "SRFax Password",     "srfax_access_pwd", "", row=6)
-        self._field(f, "Caller ID (fax #)",  "srfax_caller_id",  "17805550101", row=7)
+        self._field(f, "SRFax Access ID",    "srfax_access_id",  "", row=6)
+        self._field(f, "SRFax Password",     "srfax_access_pwd", "", row=7)
+        self._field(f, "Caller ID (fax #)",  "srfax_caller_id",  "17805550101", row=8)
 
-        # Apply initial enable/disable state
+        # Apply initial show/hide state
         self._on_method_change(display_val)
 
     def _on_method_change(self, value: str) -> None:
+        if not hasattr(self, "_printer_entry"):
+            return
         is_printer = value == "Printer"
-        state = "normal" if is_printer else "disabled"
-        if hasattr(self, "_printer_entry"):
-            self._printer_entry.configure(state=state)
-            self._printer_pick_btn.configure(state=state)
+        is_winfax = value == "Windows Fax"
+
+        # Show printer row only for Printer method
+        if is_printer:
+            self._printer_lbl.grid()
+            self._printer_entry.grid()
+            self._printer_pick_btn.grid()
+        else:
+            self._printer_lbl.grid_remove()
+            self._printer_entry.grid_remove()
+            self._printer_pick_btn.grid_remove()
+
+        # Show modem row only for Windows Fax method
+        if is_winfax:
+            self._modem_lbl.grid()
+            self._modem_entry.grid()
+            self._modem_detect_btn.grid()
+        else:
+            self._modem_lbl.grid_remove()
+            self._modem_entry.grid_remove()
+            self._modem_detect_btn.grid_remove()
 
     def _section_voip(self) -> None:
         self._header("VOIP  (SIP + T.30 over G.711 — requires pyVoIP + SpanDSP)")
@@ -284,33 +315,6 @@ class SettingsTab(ctk.CTkScrollableFrame):
         except Exception as e:
             messagebox.showerror("VoIP", str(e))
 
-    def _section_modem(self) -> None:
-        self._header("MODEM  (PCI/COM modem via Windows Fax Service)")
-        f = self._card()
-
-        # Device name
-        ctk.CTkLabel(f, text="Fax Device Name", width=170, anchor="w").grid(
-            row=0, column=0, padx=(10, 4), pady=7, sticky="w")
-        self._vars["modem_fax_device_name"] = ctk.StringVar(
-            value=getattr(self.config, "modem_fax_device_name", ""))
-        ctk.CTkEntry(
-            f, textvariable=self._vars["modem_fax_device_name"],
-            placeholder_text="e.g. CX11252  (leave blank for auto)",
-        ).grid(row=0, column=1, padx=(0, 6), pady=7, sticky="ew")
-
-        # Detect button
-        ctk.CTkButton(f, text="Detect…", width=70,
-                      command=self._detect_fax_devices).grid(
-            row=0, column=2, padx=(0, 10), pady=7)
-
-        ctk.CTkLabel(
-            f,
-            text="Enter a fragment of the modem name as shown in Windows Fax and Scan → Fax Settings.\n"
-                 "Leave blank to use whichever device Windows picks first.\n"
-                 "Requires Windows Fax Service (fxssvc) to be running.",
-            font=("", 10), text_color="gray", anchor="w", justify="left",
-        ).grid(row=1, column=0, columnspan=3, padx=10, pady=(0, 10), sticky="w")
-
     def _detect_fax_devices(self) -> None:
         from tkinter import messagebox
         try:
@@ -329,16 +333,15 @@ class SettingsTab(ctk.CTkScrollableFrame):
             )
             return
 
-        dlg = __import__("customtkinter").CTkToplevel(self)
+        dlg = ctk.CTkToplevel(self)
         dlg.title("Fax Devices")
         dlg.geometry("440x300")
         dlg.grab_set()
 
-        __import__("customtkinter").CTkLabel(
-            dlg, text="Select a device:", anchor="w",
-        ).pack(padx=16, pady=(16, 8), anchor="w")
+        ctk.CTkLabel(dlg, text="Select a device:", anchor="w").pack(
+            padx=16, pady=(16, 8), anchor="w")
 
-        frame = __import__("customtkinter").CTkScrollableFrame(dlg)
+        frame = ctk.CTkScrollableFrame(dlg)
         frame.pack(fill="both", expand=True, padx=16, pady=(0, 12))
 
         def _select(name: str) -> None:
@@ -346,7 +349,7 @@ class SettingsTab(ctk.CTkScrollableFrame):
             dlg.destroy()
 
         for d in devices:
-            __import__("customtkinter").CTkButton(
+            ctk.CTkButton(
                 frame, text=d, anchor="w", fg_color="transparent",
                 border_width=1, hover_color=("gray85", "gray25"),
                 text_color=("gray10", "gray90"),

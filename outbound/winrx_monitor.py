@@ -153,6 +153,7 @@ class WinRxMonitor:
             _move(job.xml_path, sent_dir)
             if job.doc_path and job.doc_path.exists():
                 _move(job.doc_path, sent_dir)
+            self._update_winrx_status(xml_path, "Sent")
             if self.on_sent:
                 self.on_sent(job)
         except Exception as e:
@@ -161,13 +162,21 @@ class WinRxMonitor:
             _move(job.xml_path, failed_dir)
             if job.doc_path and job.doc_path.exists():
                 _move(job.doc_path, failed_dir)
+            self._update_winrx_status(xml_path, "Failed", str(e))
             if self.on_failed:
                 self.on_failed(job, str(e))
 
-    def _send(self, job: FaxJob) -> None:
-        method = getattr(self.config, "outbound_method", "srfax")
+    def _update_winrx_status(self, xml_path: Path, status: str, note: str = "") -> None:
+        try:
+            from db.winrx import update_send_status
+            update_send_status(self.config, xml_path.stem, status, note)
+        except Exception as e:
+            logger.warning("Could not update WinRx send status: %s", e)
 
-        if method == "srfax":
+    def _send(self, job: FaxJob) -> None:
+        method = getattr(self.config, "outbound_method", "SRFax")
+
+        if method in ("srfax", "SRFax"):
             from outbound.srfax import send_fax, load_credentials_from_winrx
 
             access_id = self.config.srfax_access_id
@@ -206,7 +215,7 @@ class WinRxMonitor:
                 to_name=job.name,
             )
 
-        elif method == "winfax":
+        elif method in ("winfax", "Printer"):
             from outbound import winfax
             from outbound.coverpage import generate_cover_page
 
@@ -236,7 +245,7 @@ class WinRxMonitor:
             for f in files_to_print:
                 winfax.send(f, job.fax_num, self.config.printer_name, resolution=res)
 
-        elif method == "modem":
+        elif method in ("modem", "Windows Fax"):
             from outbound.modem import ModemSender
             sender = ModemSender(self.config)
             files: list[str] = []
@@ -280,7 +289,7 @@ class WinRxMonitor:
                 except Exception:
                     pass
 
-        else:  # brother
+        else:  # "brother" legacy or unrecognised → printer
             from outbound import brother
             from outbound.coverpage import generate_cover_page
 
