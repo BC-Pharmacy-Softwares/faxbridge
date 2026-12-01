@@ -218,6 +218,27 @@ class SettingsTab(ctk.CTkScrollableFrame):
         )
         self._ocr_install_btn.grid(row=0, column=1, padx=(8, 0), sticky="e")
 
+        # "Get Python" shortcut shown only when engine is not installed
+        if not info["installed"]:
+            import webbrowser as _wb
+            ctk.CTkButton(
+                status_row,
+                text="Get Python first ↗",
+                width=140, height=28, font=("Segoe UI", 10),
+                fg_color="transparent", border_width=1,
+                border_color=("gray70", "gray50"),
+                text_color=("gray40", "gray60"),
+                hover_color=("gray88", "gray25"),
+                corner_radius=6,
+                command=lambda: _wb.open("https://www.python.org/downloads/"),
+            ).grid(row=0, column=2, padx=(6, 0), sticky="e")
+            ctk.CTkLabel(
+                f,
+                text="Need Python?  Click 'Get Python first ↗', install it\n"
+                     "(tick 'Add Python to PATH'), then click 'Install OCR Engine'.",
+                font=("", 10), text_color="#D97706", anchor="w", justify="left",
+            ).grid(row=4, column=0, columnspan=3, padx=10, pady=(0, 4), sticky="w")
+
         # Progress / log area (hidden until install starts)
         self._ocr_log = ctk.CTkTextbox(
             f, height=80, font=("Courier New", 9), state="disabled",
@@ -287,14 +308,23 @@ class SettingsTab(ctk.CTkScrollableFrame):
                 "image-only faxes and TIF files.",
             )
         else:
-            self._append_log("\n✗  Installation failed — check log above.")
-            messagebox.showerror(
-                "Install Failed",
-                "Could not install rapidocr-onnxruntime.\n"
-                "Check the log for details.\n\n"
-                "You can also install it manually:\n"
+            self._append_log("\n✗  Installation failed — see steps below.")
+            import webbrowser as _wb
+            answer = messagebox.askokcancel(
+                "Install Failed — Python Required",
+                "Could not install the OCR engine.\n\n"
+                "Most likely cause: Python is not installed.\n\n"
+                "Steps to fix:\n"
+                "  1. Click OK to open  python.org/downloads\n"
+                "  2. Download Python 3.12 (Latest Stable)\n"
+                "  3. Run the installer — tick 'Add Python to PATH'\n"
+                "  4. Restart FaxBridge\n"
+                "  5. Click 'Install OCR Engine' again\n\n"
+                "Or install manually in a command prompt:\n"
                 "  pip install rapidocr-onnxruntime",
             )
+            if answer:
+                _wb.open("https://www.python.org/downloads/")
 
     # ── Training data ────────────────────────────────────────────────────────
 

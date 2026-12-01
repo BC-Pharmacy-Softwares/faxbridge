@@ -81,13 +81,33 @@ FaxBridge can read a received prescription fax and extract patient, drug, and pr
 | **Auto-run OCR on every incoming fax** | Opens the eRx review dialog automatically as each fax arrives (off by default) |
 
 **Text-layer PDFs** (most modern fax-to-email services) are read instantly with no extra install.  
-**Image-only PDFs and TIF files** (plain modem faxes, scanned paper) require the OCR engine:
+**Image-only PDFs and TIF files** (plain modem faxes, Windows Fax Service, scanned paper) require the OCR engine:
 
 ```
 Settings → OCR / eRx → Install OCR Engine
 ```
 
 This installs `rapidocr-onnxruntime` (~30 MB, pure Python, no GPU needed).
+
+> **Python required for OCR engine install.**  
+> If the button shows an error, install Python first:  
+> 1. Go to [python.org/downloads](https://www.python.org/downloads/) → Download Python 3.12  
+> 2. Run the installer — **tick "Add Python to PATH"**  
+> 3. Restart FaxBridge, then click Install OCR Engine again  
+> Or use the **"Get Python first ↗"** button that appears next to Install OCR Engine.
+
+#### Windows Fax Service — incoming fax folder
+
+Windows Fax Service saves received faxes as **multi-page TIF files** (not PDF).  
+To have FaxBridge process them automatically:
+
+1. Open **Windows Fax and Scan** → Tools → Fax Settings → Routing  
+2. Note or set the folder where received faxes are saved  
+   (default: `C:\Users\<user>\Documents\Fax\Personal Faxes`)  
+3. Enter that path as the **Inbound Fax Folder** in FaxBridge Settings  
+4. Click **Start Watching** — FaxBridge picks up each TIF as it arrives
+
+The OCR engine must be installed to extract text from TIF files.
 
 ---
 
