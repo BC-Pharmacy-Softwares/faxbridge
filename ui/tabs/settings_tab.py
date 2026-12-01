@@ -202,10 +202,12 @@ class SettingsTab(ctk.CTkScrollableFrame):
         from ocr.engine import ocr_engine_status
         info = ocr_engine_status()
 
-        if is_frozen:
-            # OCR models are bundled in the exe — no install step needed
+        if is_frozen and info["installed"]:
             status_text = "OCR engine: Bundled ✓  (rapidocr-onnxruntime — local, PIPA & Health PIPA compliant)"
             status_color = "#16A34A"
+        elif is_frozen and not info["installed"]:
+            status_text = "OCR engine not bundled — download the latest FaxBridge installer"
+            status_color = "#DC2626"
         else:
             status_color = "#16A34A" if info["installed"] else "#DC2626"
             status_text = f"Engine status:  {info['label']}"
@@ -475,17 +477,26 @@ class SettingsTab(ctk.CTkScrollableFrame):
         """Let the user pick a PDF/TIF, run OCR, and open the eRx review dialog."""
         from ocr.engine import ocr_engine_status
         if not ocr_engine_status()["installed"]:
-            messagebox.showerror(
-                "OCR Engine Not Installed",
-                "The OCR engine must be installed before you can test OCR.\n\n"
-                "Steps:\n"
-                "  1. Make sure Python is installed (click 'Get Python first ↗' if unsure)\n"
-                "  2. Click  'Install OCR Engine'  in the OCR section above\n"
-                "  3. Wait for the green  ✓ Installed  status\n"
-                "  4. Then click 'Test OCR on a File' again\n\n"
-                "TIF files from Windows Fax and image-only PDFs both require\n"
-                "the OCR engine — text-layer PDFs work without it.",
-            )
+            if getattr(sys, "frozen", False):
+                messagebox.showerror(
+                    "OCR Engine Not Bundled",
+                    "The OCR engine is not included in this build of FaxBridge.\n\n"
+                    "Download the latest installer from GitHub to get a build\n"
+                    "with OCR bundled — no Python installation required:\n\n"
+                    "  github.com/BC-Pharmacy-Softwares/faxbridge/releases",
+                )
+            else:
+                messagebox.showerror(
+                    "OCR Engine Not Installed",
+                    "The OCR engine must be installed before you can test OCR.\n\n"
+                    "Steps:\n"
+                    "  1. Make sure Python is installed (click 'Get Python first ↗' if unsure)\n"
+                    "  2. Click  'Install OCR Engine'  in the OCR section above\n"
+                    "  3. Wait for the green  ✓ Installed  status\n"
+                    "  4. Then click 'Test OCR on a File' again\n\n"
+                    "TIF files from Windows Fax and image-only PDFs both require\n"
+                    "the OCR engine — text-layer PDFs work without it.",
+                )
             return
         path = filedialog.askopenfilename(
             title="Choose a fax PDF or TIF to test OCR",
