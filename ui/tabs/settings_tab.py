@@ -190,6 +190,58 @@ class SettingsTab(ctk.CTkScrollableFrame):
         self._field(f, "SQL Password", "sql_password",
                     "Leave blank for Windows Auth", row=4, password=True)
 
+        # Test Connection button + status label
+        test_row = ctk.CTkFrame(f, fg_color="transparent")
+        test_row.grid(row=5, column=0, columnspan=3, padx=10, pady=(6, 10), sticky="w")
+
+        self._sql_status_lbl = ctk.CTkLabel(
+            test_row, text="", font=("Segoe UI", 11), anchor="w", width=320)
+        self._sql_status_lbl.pack(side="left", padx=(0, 12))
+
+        ctk.CTkButton(
+            test_row, text="Test Connection", width=140, height=30,
+            fg_color="#2563EB", hover_color="#1d4ed8",
+            font=("Segoe UI", 11),
+            command=self._test_sql_connection,
+        ).pack(side="left")
+
+    def _test_sql_connection(self) -> None:
+        """Try connecting with the current field values (without saving first)."""
+        import threading
+
+        self._sql_status_lbl.configure(text="Connecting…", text_color=("gray50", "gray60"))
+
+        def _run():
+            try:
+                import pyodbc
+            except ImportError:
+                self.after(0, self._sql_status_lbl.configure,
+                           {"text": "✗  pyodbc not installed", "text_color": "#DC2626"})
+                return
+
+            server   = self._vars.get("sql_server",   ctk.StringVar()).get().strip()
+            database = self._vars.get("sql_database", ctk.StringVar()).get().strip()
+            username = self._vars.get("sql_username", ctk.StringVar()).get().strip()
+            password = self._vars.get("sql_password", ctk.StringVar()).get()
+
+            base = (f"DRIVER={{ODBC Driver 17 for SQL Server}};"
+                    f"SERVER={server};DATABASE={database};")
+            cs = (base + f"UID={username};PWD={password};" if username
+                  else base + "Trusted_Connection=yes;")
+            try:
+                cn = pyodbc.connect(cs, timeout=5)
+                cur = cn.cursor()
+                cur.execute("SELECT @@VERSION")
+                ver = (cur.fetchone() or ["?"])[0].split("\n")[0].strip()
+                cn.close()
+                self.after(0, self._sql_status_lbl.configure,
+                           {"text": f"✓  Connected  —  {ver}", "text_color": "#16A34A"})
+            except Exception as e:
+                self.after(0, self._sql_status_lbl.configure,
+                           {"text": f"✗  {e}", "text_color": "#DC2626"})
+
+        threading.Thread(target=_run, daemon=True).start()
+
     def _section_ocr(self) -> None:
         self._header("OCR / eRx  (fax → electronic prescription)")
         f = self._card()

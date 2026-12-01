@@ -33,42 +33,39 @@ jobs:
           pip install rapidocr-onnxruntime
           pip install pyinstaller
 
-      - name: Bundle SpanDSP (via MSYS2)
-        shell: pwsh
+      - name: Set up MSYS2 with SpanDSP
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: mingw-w64-x86_64-spandsp
+
+      - name: Bundle SpanDSP DLLs
+        shell: msys2 {0}
         run: |
-          # Install SpanDSP and its deps via the MSYS2 that ships on windows-latest
-          & "C:\msys64\usr\bin\pacman.exe" -Sy --noconfirm 2>&1 | Out-Null
-          & "C:\msys64\usr\bin\pacman.exe" -S --noconfirm --needed mingw-w64-x86_64-spandsp
+          set -e
+          mkdir -p vendor
 
-          $msys_bin = "C:\msys64\mingw64\bin"
-          $vendor   = "vendor"
-          New-Item -ItemType Directory -Force -Path $vendor | Out-Null
-
-          # Recursively collect spandsp + all its mingw64 dependencies
-          $copied = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-          $queue  = [System.Collections.Generic.Queue[string]]::new()
-          $queue.Enqueue("libspandsp-2.dll")
-
-          while ($queue.Count -gt 0) {
-            $dll = $queue.Dequeue()
-            if ($copied.Contains($dll)) { continue }
-            $src = Join-Path $msys_bin $dll
-            if (-not (Test-Path $src)) { continue }
-            $copied.Add($dll) | Out-Null
-            Copy-Item $src (Join-Path $vendor $dll) -Force
-            Write-Host "  bundled: $dll"
-
-            # Find MinGW64 dependencies of this DLL
-            $ldd_out = & "C:\msys64\usr\bin\bash.exe" -lc "ldd '/mingw64/bin/$dll' 2>/dev/null" 2>&1
-            foreach ($line in $ldd_out) {
-              if ($line -match "/mingw64/bin/(\S+\.dll)") { $queue.Enqueue($Matches[1]) }
-            }
+          # Recursively copy a DLL and all its mingw64 dependencies
+          copy_deps() {
+            local dll="$1"
+            local name
+            name=$(basename "$dll")
+            [[ -f "vendor/$name" ]] && return
+            cp "$dll" "vendor/$name"
+            echo "  bundled: $name"
+            ldd "$dll" 2>/dev/null \
+              | grep -oP '/mingw64/bin/\S+\.dll' \
+              | while read -r dep; do
+                  [[ -f "$dep" ]] && copy_deps "$dep" || true
+                done
           }
 
-          # Rename the main DLL so our code finds it as "spandsp.dll"
-          $main = Join-Path $vendor "libspandsp-2.dll"
-          if (Test-Path $main) { Rename-Item $main "spandsp.dll" -Force }
-          Write-Host "SpanDSP bundled: $($copied.Count) DLLs"
+          copy_deps "/mingw64/bin/libspandsp-2.dll"
+
+          # Rename so voip.py finds it as "spandsp.dll"
+          [[ -f "vendor/libspandsp-2.dll" ]] && mv "vendor/libspandsp-2.dll" "vendor/spandsp.dll"
+          echo "SpanDSP bundled: $(ls vendor/*.dll | wc -l) DLLs"
 
       - name: Build exe with PyInstaller
         run: pyinstaller FaxBridge.spec --noconfirm
