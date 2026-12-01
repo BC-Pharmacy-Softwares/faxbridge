@@ -388,9 +388,11 @@ class FaxBridgeApp(ctk.CTk):
     def _on_settings_saved(self) -> None:
         self._sender = self._make_sender()
         self.outbound_tab.sender = self._sender
-        if self._watcher and self._watcher.is_running:
+        # Restart watcher whenever inbound tab shows it as active,
+        # regardless of whether the underlying thread is still alive
+        if self.inbound_tab._watching:
             self._start_watching()
-        if self._winrx_monitor and self._winrx_monitor.is_running:
+        if self.winrx_tab._running:
             self._start_winrx_monitor()
         # Start or stop status poller depending on current outbound method
         if self.config.outbound_method in ("srfax", "SRFax"):
