@@ -20,6 +20,7 @@ class SettingsTab(ctk.CTkScrollableFrame):
         self._section_inbound()
         self._section_winrx()
         self._section_ocr()
+        self._section_training()
         self._section_outbound()
         self._section_voip()
         self._section_company()
@@ -217,6 +218,150 @@ class SettingsTab(ctk.CTkScrollableFrame):
                 "You can also install it manually:\n"
                 "  pip install rapidocr-onnxruntime",
             )
+
+    # ── Training data ────────────────────────────────────────────────────────
+
+    def _section_training(self) -> None:
+        self._header("OCR TRAINING DATA")
+        f = self._card()
+
+        from ocr.feedback import count as _training_count, training_dir
+        self._training_count = _training_count()
+        td = training_dir()
+
+        # Count + folder path
+        info_row = ctk.CTkFrame(f, fg_color="transparent")
+        info_row.grid(row=0, column=0, columnspan=3, padx=10, pady=(10, 4), sticky="ew")
+        info_row.grid_columnconfigure(0, weight=1)
+
+        self._training_count_lbl = ctk.CTkLabel(
+            info_row,
+            text=self._training_label(),
+            font=("", 11), anchor="w",
+        )
+        self._training_count_lbl.grid(row=0, column=0, sticky="w")
+
+        ctk.CTkLabel(
+            f,
+            text=f"Training folder (persists across reinstalls):  {td}",
+            font=("", 10), text_color="gray50", anchor="w",
+        ).grid(row=1, column=0, columnspan=3, padx=10, pady=(0, 6), sticky="w")
+
+        ctk.CTkLabel(
+            f,
+            text="How it works: each time you correct OCR fields and click\n"
+                 "\"Save as Training Sample\", FaxBridge learns your forms.\n"
+                 "The next similar fax from the same clinic will be pre-filled automatically.",
+            font=("", 10), text_color="gray50", anchor="w", justify="left",
+        ).grid(row=2, column=0, columnspan=3, padx=10, pady=(0, 10), sticky="w")
+
+        # Action buttons row
+        btn_row = ctk.CTkFrame(f, fg_color="transparent")
+        btn_row.grid(row=3, column=0, columnspan=3, padx=10, pady=(0, 10), sticky="w")
+
+        ctk.CTkButton(
+            btn_row, text="🔬  Test OCR on a File",
+            width=170, height=30, font=("Segoe UI", 11),
+            fg_color="#2563EB", hover_color="#1d4ed8",
+            corner_radius=6, command=self._test_ocr,
+        ).pack(side="left", padx=(0, 8))
+
+        ctk.CTkButton(
+            btn_row, text="📤  Export Training Data",
+            width=170, height=30, font=("Segoe UI", 11),
+            fg_color="#49234F", hover_color="#6a2f5c",
+            corner_radius=6, command=self._export_training,
+        ).pack(side="left", padx=(0, 8))
+
+        ctk.CTkButton(
+            btn_row, text="📥  Import Training Data",
+            width=170, height=30, font=("Segoe UI", 11),
+            fg_color="transparent", border_width=1,
+            border_color=("gray70", "gray50"),
+            text_color=("gray30", "gray70"),
+            hover_color=("gray88", "gray25"),
+            corner_radius=6, command=self._import_training,
+        ).pack(side="left")
+
+    def _training_label(self) -> str:
+        from ocr.feedback import count as _c
+        n = _c()
+        if n == 0:
+            return "No training samples yet.  Correct OCR fields and click \"Save as Training Sample\" to start."
+        return f"{n} training sample{'s' if n != 1 else ''} saved  ✓"
+
+    def _refresh_training_count(self) -> None:
+        if hasattr(self, "_training_count_lbl"):
+            self._training_count_lbl.configure(text=self._training_label())
+
+    def _test_ocr(self) -> None:
+        """Let the user pick a PDF/TIF, run OCR, and open the eRx review dialog."""
+        path = filedialog.askopenfilename(
+            title="Choose a fax PDF or TIF to test OCR",
+            filetypes=[("Fax files", "*.pdf *.tif *.tiff"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+
+        def _run():
+            from pathlib import Path as _Path
+            from ocr.engine import extract_text
+            from ocr.parser import parse_prescription
+            try:
+                text, method = extract_text(_Path(path))
+                fields = parse_prescription(text, config=self.config)
+                fields["note"] = f"Test OCR ({method}): {_Path(path).name}"
+                self.after(0, self._open_review, fields, path)
+            except Exception as e:
+                self.after(0, messagebox.showerror,
+                           "OCR Error", str(e))
+
+        threading.Thread(target=_run, daemon=True).start()
+
+    def _open_review(self, fields: dict, path: str) -> None:
+        from ui.dialogs.erx_review import ErxReviewDialog
+        dlg = ErxReviewDialog(self.winfo_toplevel(), self.config, fields, fax_path=path)
+        # Refresh count after dialog closes (user may have saved a correction)
+        self.after(500, self._refresh_training_count)
+
+    def _export_training(self) -> None:
+        path = filedialog.asksaveasfilename(
+            title="Export training data",
+            defaultextension=".zip",
+            filetypes=[("Zip archive", "*.zip")],
+            initialfile="faxbridge_training.zip",
+        )
+        if not path:
+            return
+        try:
+            from ocr.feedback import export_zip
+            n = export_zip(path)
+            messagebox.showinfo("Export Complete",
+                                f"Exported {n} training sample{'s' if n != 1 else ''} to:\n{path}\n\n"
+                                "Copy this file to any new machine and use Import Training Data.")
+        except Exception as e:
+            messagebox.showerror("Export Failed", str(e))
+
+    def _import_training(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Import training data",
+            filetypes=[("Zip archive", "*.zip"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            from ocr.feedback import import_zip
+            n = import_zip(path)
+            self._refresh_training_count()
+            if n:
+                messagebox.showinfo("Import Complete",
+                                    f"Imported {n} new training sample{'s' if n != 1 else ''}.\n"
+                                    "Duplicate samples were skipped.")
+            else:
+                messagebox.showinfo("Nothing New",
+                                    "All samples in that archive are already in your training folder.")
+        except Exception as e:
+            messagebox.showerror("Import Failed", str(e))
 
     def _section_outbound(self) -> None:
         self._header("OUTBOUND")

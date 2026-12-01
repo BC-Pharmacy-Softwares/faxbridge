@@ -46,6 +46,7 @@ class Config:
     ocr_enabled: bool = True
     ocr_auto_trigger: bool = False   # auto-run OCR + open eRx dialog on every incoming fax
 
+
     # VoIP (SIP + T.30 over G.711 RTP — requires pyVoIP + SpanDSP)
     voip_sip_server:  str = ""
     voip_sip_port:    str = "5060"

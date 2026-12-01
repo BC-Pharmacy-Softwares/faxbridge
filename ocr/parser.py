@@ -17,8 +17,22 @@ def _search(patterns: list[str], text: str, flags: int = re.IGNORECASE) -> str:
     return ""
 
 
-def parse_prescription(text: str) -> dict:
-    """Extract prescription fields from OCR text using regex heuristics."""
+def parse_prescription(text: str, config=None) -> dict:
+    """Extract prescription fields from OCR text.
+
+    1. Try local template matching against saved pharmacist corrections
+       (100 % on-device — PIPA compliant, no data leaves the machine).
+    2. Fall back to regex heuristics.
+
+    The more corrections the pharmacist saves, the better step 1 becomes.
+    """
+    try:
+        from ocr.llm_parser import match_from_training
+        result = match_from_training(text)
+        if result:
+            return result
+    except Exception as e:
+        logger.warning("Template matcher error, falling back to regex: %s", e)
     return _regex_parse(text)
 
 

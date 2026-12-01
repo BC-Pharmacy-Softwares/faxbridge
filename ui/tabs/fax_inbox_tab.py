@@ -415,7 +415,7 @@ class FaxInboxTab(ctk.CTkFrame):
             from ocr.parser import parse_prescription
             fax_path = _Path(path_str)
             text, method = extract_text(fax_path)
-            fields = parse_prescription(text)
+            fields = parse_prescription(text, config=self.config)
             fields["note"] = f"Fax OCR via {method}: {fax_path.name}"
             self.after(0, self._show_erx_dialog, fields, path_str)
 

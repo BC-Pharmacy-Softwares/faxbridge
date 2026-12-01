@@ -403,7 +403,7 @@ class FaxBridgeApp(ctk.CTk):
                 from ocr.engine import extract_text
                 from ocr.parser import parse_prescription
                 text, method = extract_text(_Path(file_path))
-                fields = parse_prescription(text)
+                fields = parse_prescription(text, config=self.config)
                 fields.setdefault("note", f"Auto-OCR ({method}): {_Path(file_path).name}")
                 self.after(0, self._open_erx_review, fields, file_path)
             except Exception as e:

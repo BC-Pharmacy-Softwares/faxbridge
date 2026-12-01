@@ -115,6 +115,15 @@ class ErxReviewDialog(ctk.CTkToplevel):
             corner_radius=6, command=self._submit,
         ).pack(side="right", padx=4)
 
+        self._save_btn = ctk.CTkButton(
+            btns, text="💾  Save as Training Sample",
+            width=190, height=34, font=("Segoe UI", 11),
+            fg_color=BRAND_AMBER, hover_color="#E6A000",
+            text_color=BRAND_DARK,
+            corner_radius=6, command=self._save_correction,
+        )
+        self._save_btn.pack(side="right", padx=4)
+
 
     def _populate_vars(self) -> None:
         """Fill the form and OCR text box with parsed data."""
@@ -149,6 +158,21 @@ class ErxReviewDialog(ctk.CTkToplevel):
             self.after(0, self._on_done, xid)
 
         threading.Thread(target=_do_insert, daemon=True).start()
+
+    def _save_correction(self) -> None:
+        """Save the current (corrected) fields as a training sample."""
+        corrected = {k: v.get().strip() for k, v in self._vars.items()}
+        raw_text  = self.fields.get("raw_text", "")
+        fname     = str(self.fax_path or "")
+        try:
+            from ocr.feedback import save_correction
+            path = save_correction(raw_text, corrected,
+                                   fax_filename=fname)
+            self._save_btn.configure(text="✓  Saved!", state="disabled")
+            self.after(2000, lambda: self._save_btn.configure(
+                text="💾  Save as Training Sample", state="normal"))
+        except Exception as e:
+            messagebox.showerror("Save Failed", str(e), parent=self)
 
     def _on_done(self, xid) -> None:
         if xid is not None:
