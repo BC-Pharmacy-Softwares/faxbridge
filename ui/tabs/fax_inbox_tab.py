@@ -163,6 +163,14 @@ class FaxInboxTab(ctk.CTkFrame):
         )
         self._open_ext_btn.pack(side="right", padx=8, pady=4)
 
+        self._ocr_erx_btn = ctk.CTkButton(
+            vtb, text="🔍 OCR → eRx", width=120, height=28,
+            font=("Segoe UI", 11, "bold"),
+            fg_color="#16A34A", hover_color="#128a3a",
+            corner_radius=6, command=self._ocr_to_erx,
+        )
+        self._ocr_erx_btn.pack(side="right", padx=(0, 4), pady=4)
+
         self._viewer_info = ctk.CTkLabel(
             vtb, text="Select a fax to preview", font=("Segoe UI", 11),
             text_color="gray50",
@@ -381,6 +389,43 @@ class FaxInboxTab(ctk.CTkFrame):
                 subprocess.call(["xdg-open", path])
         except Exception as e:
             messagebox.showerror("Error", str(e))
+
+    # ── OCR → eRx ────────────────────────────────────────────────────────────
+
+    def _ocr_to_erx(self) -> None:
+        """Run OCR on the selected fax and open the eRx review dialog."""
+        row = next((r for r in self._rows if r.get("ID") == self._selected_id), None)
+        if not row:
+            messagebox.showwarning("No Fax Selected",
+                                   "Please select a fax from the list first.")
+            return
+
+        path_str = str(row.get("FILENAME") or "")
+        if not path_str or not Path(path_str).exists():
+            messagebox.showwarning("File Not Found",
+                                   f"Cannot find fax file:\n{path_str}")
+            return
+
+        # Show spinner-style label while OCR runs in background
+        self._ocr_erx_btn.configure(text="⏳ Running…", state="disabled")
+
+        def _run():
+            from pathlib import Path as _Path
+            from ocr.engine import extract_text
+            from ocr.parser import parse_prescription
+            fax_path = _Path(path_str)
+            text, method = extract_text(fax_path)
+            fields = parse_prescription(text, config=self.config)
+            fields["note"] = f"Fax OCR via {method}: {fax_path.name}"
+            self.after(0, self._show_erx_dialog, fields, path_str)
+
+        threading.Thread(target=_run, daemon=True).start()
+
+    def _show_erx_dialog(self, fields: dict, fax_path: str) -> None:
+        """Restore button and open the review dialog on the main thread."""
+        self._ocr_erx_btn.configure(text="🔍 OCR → eRx", state="normal")
+        from ui.dialogs.erx_review import ErxReviewDialog
+        ErxReviewDialog(self, self.config, fields, fax_path=fax_path)
 
     # ── Mark all read ─────────────────────────────────────────────────────────
 

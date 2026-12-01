@@ -324,6 +324,9 @@ class FaxBridgeApp(ctk.CTk):
         if self.config.outbound_method == "modem":
             from outbound.modem import ModemSender
             return ModemSender(self.config)
+        if self.config.outbound_method == "voip":
+            from outbound.voip import VoIPFaxSender
+            return VoIPFaxSender(self.config)
         return FaxSender(self.config)
 
     def _start_status_poller(self) -> None:

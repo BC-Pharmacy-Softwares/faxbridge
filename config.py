@@ -42,6 +42,20 @@ class Config:
     sql_server:   str = r"localhost\SQLEXPRESS"
     sql_database: str = "winrxdata"
 
+    # OCR / eRx
+    ocr_enabled: bool = True
+
+    # Claude API (optional — improves prescription field extraction)
+    claude_api_key: str = ""
+    claude_model:   str = "claude-haiku-5-5"   # haiku: low-cost per fax; change to claude-opus-5-5 for max accuracy
+
+    # VoIP (SIP + T.30 over G.711 RTP — requires pyVoIP + SpanDSP)
+    voip_sip_server:  str = ""
+    voip_sip_port:    str = "5060"
+    voip_username:    str = ""
+    voip_password:    str = ""
+    voip_from_number: str = ""
+
     # Modem (Windows Fax Service / FaxComEx)
     modem_fax_device_name: str = ""    # fragment of device name shown in Windows Fax and Scan
 
