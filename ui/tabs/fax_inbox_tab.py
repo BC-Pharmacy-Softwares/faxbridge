@@ -297,7 +297,8 @@ class FaxInboxTab(ctk.CTkFrame):
 
     def _fax_path(self, row: dict) -> Optional[Path]:
         return resolve_fax_path(str(row.get("FILENAME") or ""),
-                                getattr(self.config, "winrx_fax_folder", ""))
+                                getattr(self.config, "winrx_fax_folder", ""),
+                                getattr(self.config, "winrx_pdf_folder", ""))
 
     def _load_document(self, row: dict) -> None:
         self._doc = None
@@ -311,7 +312,7 @@ class FaxInboxTab(ctk.CTkFrame):
         if path is None:
             self._show_placeholder(
                 f"File not found:\n{filename}\n\n"
-                f"Looked in and above the WinRx Fax Folder set in Settings.")
+                f"Check the WinRx PDF Folder in Settings → Inbound.")
             return
 
         try:

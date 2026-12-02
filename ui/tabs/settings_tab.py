@@ -153,23 +153,29 @@ class SettingsTab(ctk.CTkFrame):
                     r"C:\Users\User\Documents\Brother\Received", browse="folder", row=1)
         self._field(f, "WinRx Fax Folder", "winrx_fax_folder",
                     r"C:\WinRx\FaxIn", browse="folder", row=2)
+        self._field(f, "WinRx PDF Folder", "winrx_pdf_folder",
+                    r"D:\WinRX\pdf", browse="folder", row=3)
+        ctk.CTkLabel(
+            f, text="Where WinRx moves faxes after importing them. WinRx Inbound opens faxes from here.",
+            font=("", 10), text_color="gray", anchor="w",
+        ).grid(row=4, column=1, columnspan=2, padx=(0, 10), pady=(0, 4), sticky="w")
 
         ctk.CTkLabel(f, text="Save Format", width=170, anchor="w").grid(
-            row=3, column=0, padx=(10, 4), pady=7, sticky="w")
+            row=5, column=0, padx=(10, 4), pady=7, sticky="w")
         self._vars["save_format"] = ctk.StringVar(
             value=getattr(self.config, "save_format", "original"))
         ctk.CTkOptionMenu(
             f, variable=self._vars["save_format"],
             values=["original", "pdf", "tif"],
             width=160,
-        ).grid(row=3, column=1, padx=(0, 10), pady=7, sticky="w")
+        ).grid(row=5, column=1, padx=(0, 10), pady=7, sticky="w")
 
         self._vars["auto_copy_inbound"] = ctk.BooleanVar(
             value=self.config.auto_copy_inbound)
         ctk.CTkCheckBox(
             f, text="Auto-copy on startup if folders are set",
             variable=self._vars["auto_copy_inbound"],
-        ).grid(row=4, column=0, columnspan=3, padx=10, pady=(2, 6), sticky="w")
+        ).grid(row=6, column=0, columnspan=3, padx=10, pady=(2, 6), sticky="w")
 
     def _section_outbound_folder(self) -> None:
         self._header("WINRX OUTGOING FAX JOBS")

@@ -12,6 +12,7 @@ class Config:
     # Inbound
     fax_receive_folder: str = ""
     winrx_fax_folder: str = ""
+    winrx_pdf_folder: str = ""   # where WinRx moves imported faxes; WinRx Inbound reads from here
     auto_copy_inbound: bool = True
 
     # Outbound

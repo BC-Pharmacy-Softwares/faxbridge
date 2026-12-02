@@ -35,6 +35,33 @@ def test_missing_file_or_folder_returns_none(tmp_path):
     assert resolve_fax_path(str(tmp_path / "gone.pdf"), str(fax_folder)) is None
 
 
+def _pdf_folder_layout(tmp_path):
+    """WinRx moved the fax out of a separate fax folder into <PDF folder>\\FAXES."""
+    fax_folder = tmp_path / "Inbound fax"
+    fax_folder.mkdir()
+    pdf_root = tmp_path / "WinRX" / "pdf"
+    (pdf_root / "FAXES").mkdir(parents=True)
+    pdf = pdf_root / "FAXES" / "FAXBRIDGE20261202112854_UnAssigned$401dd82.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    return fax_folder, pdf_root, pdf
+
+
+def test_pdf_folder_is_used_when_fax_folder_is_elsewhere(tmp_path):
+    fax_folder, pdf_root, pdf = _pdf_folder_layout(tmp_path)
+    assert resolve_fax_path(WINRX_NAME, str(fax_folder)) is None
+    assert resolve_fax_path(WINRX_NAME, str(fax_folder), str(pdf_root)) == pdf
+
+
+def test_pdf_folder_set_to_faxes_subfolder_still_works(tmp_path):
+    fax_folder, pdf_root, pdf = _pdf_folder_layout(tmp_path)
+    assert resolve_fax_path(WINRX_NAME, str(fax_folder), str(pdf_root / "FAXES")) == pdf
+
+
+def test_blank_pdf_folder_falls_back_to_fax_folder(tmp_path):
+    fax_folder, pdf = _winrx_drive(tmp_path)
+    assert resolve_fax_path(WINRX_NAME, str(fax_folder), "") == pdf
+
+
 def test_sender_label_falls_back_to_description():
     assert sender_label({"NAME": "Dr Smith", "Note": "x"}) == "Dr Smith"
     assert sender_label({"NAME": "", "Note": "LAW, BEATRICE - ERX"}) == "LAW, BEATRICE - ERX"
