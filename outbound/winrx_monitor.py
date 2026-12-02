@@ -224,8 +224,45 @@ class WinRxMonitor:
                     job.doc_path = self.in_progress_dir / info["doc"]
                 self._pending[job.xml_path.stem] = [job, info["win_job_id"], info.get("tiff", ""), ""]
                 logger.info("Resumed tracking %s (Windows job %s)", job.xml_path.name, info["win_job_id"])
+                # Notify UI immediately so the row is visible before the first poll
+                if self.on_progress:
+                    self.on_progress(job, "Sending", f"Resumed (Windows job {info['win_job_id']})")
             except Exception as e:
                 logger.warning("Could not resume %s: %s", note.name, e)
+
+    def load_history(self) -> None:
+        """Populate the UI with historical jobs from Sent/ and Failed/ subfolders.
+
+        Meant to be called once from a daemon thread right after start(), so the
+        UI shows prior-session results without blocking the main thread.
+        Sent/ uses daily date-stamped subdirs: Sent/YYYY-MM-DD/*.xml
+        Failed/ is flat: Failed/*.xml
+        """
+        sent_dir = self.folder / "Sent"
+        if sent_dir.exists():
+            xml_files = sorted(sent_dir.glob("*/*.xml"),
+                               key=lambda p: p.stat().st_mtime)
+            for xml_path in xml_files:
+                try:
+                    job = parse_job(xml_path)
+                    if self.on_sent:
+                        self.on_sent(job)
+                except Exception as e:
+                    logger.warning("load_history: could not load sent job %s: %s",
+                                   xml_path.name, e)
+
+        failed_dir = self.folder / "Failed"
+        if failed_dir.exists():
+            xml_files = sorted(failed_dir.glob("*.xml"),
+                               key=lambda p: p.stat().st_mtime)
+            for xml_path in xml_files:
+                try:
+                    job = parse_job(xml_path)
+                    if self.on_failed:
+                        self.on_failed(job, "")
+                except Exception as e:
+                    logger.warning("load_history: could not load failed job %s: %s",
+                                   xml_path.name, e)
 
     def _track(self, job: FaxJob, win_job_id: str, tiff: str) -> None:
         _move_job(job, self.in_progress_dir)

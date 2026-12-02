@@ -1,5 +1,6 @@
 import os
 import logging
+import threading
 import webbrowser
 from pathlib import Path
 
@@ -357,6 +358,11 @@ class FaxBridgeApp(ctk.CTk):
         self._winrx_monitor.start()
         self.winrx_tab.set_running(True, folder)
         logger.info("WinRx monitor started on %s", folder)
+        threading.Thread(
+            target=self._winrx_monitor.load_history,
+            daemon=True,
+            name="winrx-history-loader",
+        ).start()
 
     def _retry_winrx_job(self, job) -> None:
         if self._winrx_monitor:
