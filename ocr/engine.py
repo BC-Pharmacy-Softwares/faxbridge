@@ -66,6 +66,63 @@ def _rasterise_tif(path: Path) -> list:
     return frames
 
 
+def _bbox_top(bbox) -> float:
+    """Return the top-centre Y of a RapidOCR bounding box (4 corners, [[x,y],...])."""
+    ys = [pt[1] for pt in bbox]
+    return min(ys)
+
+
+def _bbox_left(bbox) -> float:
+    return min(pt[0] for pt in bbox)
+
+
+def _layout_text(result, line_gap_ratio: float = 0.6, min_confidence: float = 0.3) -> str:
+    """Reconstruct spatial reading order from RapidOCR detections.
+
+    Groups detections into horizontal bands by Y position (top-to-bottom),
+    then sorts each band left-to-right. This preserves multi-column layout
+    so patient, prescriber and medication fields stay in readable order.
+
+    line_gap_ratio: fraction of median line height used as the row-merge
+    threshold — detections whose tops are within this distance of the
+    current band's top are considered the same line.
+    min_confidence: detections below this score are dropped.
+    """
+    # Filter low-confidence hits
+    items = [(bbox, text, score) for bbox, text, score in result
+             if (score or 0) >= min_confidence]
+    if not items:
+        return ""
+
+    # Sort all detections top-to-bottom
+    items.sort(key=lambda x: _bbox_top(x[0]))
+
+    # Estimate median line height from bbox heights
+    heights = []
+    for bbox, _, _ in items:
+        ys = [pt[1] for pt in bbox]
+        heights.append(max(ys) - min(ys))
+    median_h = sorted(heights)[len(heights) // 2] if heights else 20
+    threshold = max(median_h * line_gap_ratio, 8)
+
+    # Group into horizontal bands
+    bands: list[list] = []
+    for item in items:
+        top = _bbox_top(item[0])
+        if bands and abs(top - _bbox_top(bands[-1][0][0])) <= threshold:
+            bands[-1].append(item)
+        else:
+            bands.append([item])
+
+    # Within each band sort left-to-right, then join
+    lines = []
+    for band in bands:
+        band.sort(key=lambda x: _bbox_left(x[0]))
+        lines.append("  ".join(text for _, text, _ in band))
+
+    return "\n".join(lines)
+
+
 def _ocr_rapidocr(frames: list) -> str:
     from rapidocr_onnxruntime import RapidOCR
     # Let RapidOCR find its own models relative to its package __file__.
@@ -76,8 +133,8 @@ def _ocr_rapidocr(frames: list) -> str:
     for frame in frames:
         result, _ = engine(frame)
         if result:
-            all_text.append("\n".join(line[1] for line in result))
-    return "\n".join(all_text)
+            all_text.append(_layout_text(result))
+    return "\n\n".join(all_text)
 
 
 def extract_text(path: Path) -> tuple[str, str]:
