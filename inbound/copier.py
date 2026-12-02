@@ -76,6 +76,9 @@ class FaxCopier:
         except OSError:
             return path.name
 
+    def already_copied(self, path: Path) -> bool:
+        return self._dedup_key(path) in self._dedup
+
     def copy(self, src: Path, force: bool = False) -> bool:
         """Copy fax file to WinRx folder. Returns True if copied."""
         if not str(self.winrx_fax_folder):
