@@ -230,16 +230,10 @@ class FaxBridgeApp(ctk.CTk):
     def _make_copier(self) -> FaxCopier:
         def _on_copied(src: str, dest: str) -> None:
             self.after(0, self.inbound_tab.add_log, src, dest, "Pushed")
-            # Insert into WINMAIL_RECEIVED, refresh Fax Inbox, and optionally
-            # auto-run OCR and open the eRx review dialog.
-            import threading
-            def _insert():
-                from db.winrx import insert_received_fax
-                insert_received_fax(self.config, dest)
-                self.after(0, self.fax_inbox_tab.refresh)
-                if getattr(self.config, "ocr_auto_trigger", False):
-                    self._auto_ocr(dest)
-            threading.Thread(target=_insert, daemon=True).start()
+            # WinRx adds its own Fax Inbox row for files dropped in its fax folder.
+            self.after(500, self.fax_inbox_tab.refresh)
+            if getattr(self.config, "ocr_auto_trigger", False):
+                self._auto_ocr(dest)
 
         copier = FaxCopier(
             winrx_fax_folder=self.config.winrx_fax_folder,
