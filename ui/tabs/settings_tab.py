@@ -531,13 +531,20 @@ class SettingsTab(ctk.CTkScrollableFrame):
         ).pack(side="left", padx=(0, 8))
 
         ctk.CTkButton(
-            btn_row, text="📥  Import Training Data",
-            width=170, height=30, font=("Segoe UI", 11),
+            btn_row, text="📥  Import Saved Corrections",
+            width=185, height=30, font=("Segoe UI", 11),
             fg_color="transparent", border_width=1,
             border_color=("gray70", "gray50"),
             text_color=("gray30", "gray70"),
             hover_color=("gray88", "gray25"),
             corner_radius=6, command=self._import_training,
+        ).pack(side="left", padx=(0, 8))
+
+        ctk.CTkButton(
+            btn_row, text="📦  Import Training Dataset",
+            width=185, height=30, font=("Segoe UI", 11),
+            fg_color="#1E4D2B", hover_color="#2d6e3e",
+            corner_radius=6, command=self._import_dataset,
         ).pack(side="left")
 
     def _training_label(self) -> str:
@@ -632,24 +639,77 @@ class SettingsTab(ctk.CTkScrollableFrame):
 
     def _import_training(self) -> None:
         path = filedialog.askopenfilename(
-            title="Import training data",
+            title="Import Saved Corrections",
             filetypes=[("Zip archive", "*.zip"), ("All files", "*.*")],
         )
         if not path:
             return
         try:
             from ocr.feedback import import_zip
-            n = import_zip(path)
+            summary = import_zip(path)
             self._refresh_training_count()
-            if n:
-                messagebox.showinfo("Import Complete",
-                                    f"Imported {n} new training sample{'s' if n != 1 else ''}.\n"
-                                    "Duplicate samples were skipped.")
+            if summary.new_samples > 0 or summary.updated_samples > 0:
+                msg = (
+                    f"Import complete.\n\n"
+                    f"  New:        {summary.new_samples}\n"
+                    f"  Updated:    {summary.updated_samples}\n"
+                    f"  Duplicates: {summary.identical_duplicates} (skipped)\n"
+                    f"  Skipped:    {summary.skipped}\n"
+                )
+                if summary.invalid:
+                    msg += f"  Invalid:    {summary.invalid}\n"
+                messagebox.showinfo("Import Complete", msg)
             else:
                 messagebox.showinfo("Nothing New",
                                     "All samples in that archive are already in your training folder.")
         except Exception as e:
             messagebox.showerror("Import Failed", str(e))
+
+    def _import_dataset(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Import OCR Training Dataset",
+            filetypes=[("Zip archive", "*.zip"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+
+        def _run():
+            try:
+                from ocr.dataset_importer import import_training_dataset
+                summary = import_training_dataset(path, dry_run=False, run_ocr=True)
+                self.after(0, self._show_dataset_result, summary)
+            except Exception as e:
+                self.after(0, messagebox.showerror, "Import Failed", str(e))
+
+        threading.Thread(target=_run, daemon=True).start()
+
+    def _show_dataset_result(self, summary) -> None:
+        from ocr.dataset_importer import DatasetSummary
+        s = summary
+        if s.total_manifest_entries == 0:
+            messagebox.showerror("Import Failed",
+                                 "No manifest entries found.\n\n"
+                                 "Make sure you selected a structured OCR training dataset ZIP\n"
+                                 "(not a saved-corrections ZIP — use 'Import Saved Corrections' for those).")
+            return
+
+        msg = (
+            f"Dataset import complete.\n\n"
+            f"  Manifest entries: {s.total_manifest_entries}\n"
+            f"  Matched pairs:    {s.matched_pairs}\n"
+            f"  Train:            {s.imported_train}\n"
+            f"  Validation:       {s.imported_validation}\n"
+            f"  Test:             {s.imported_test}\n"
+            f"  OCR method:       {s.ocr_method}\n"
+        )
+        if s.invalid or s.skipped:
+            msg += f"\n  Invalid:          {s.invalid}\n"
+            msg += f"  Skipped:          {s.skipped}\n"
+        msg += (
+            f"\nDataset ID: {s.dataset_id[:8]}…\n\n"
+            f"Synthetic data stored separately — will not appear in WinRx."
+        )
+        messagebox.showinfo("Dataset Import Complete", msg)
 
     def _section_outbound(self) -> None:
         self._header("OUTBOUND")

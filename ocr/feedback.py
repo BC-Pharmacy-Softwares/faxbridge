@@ -74,17 +74,21 @@ def _hash_text(text: str) -> str:
 
 
 def _safe_archive_name(name: str) -> bool:
-    """Return True only if name is safe to extract (no path traversal)."""
+    """Return True only if name is safe to extract (no path traversal).
+
+    Allows files inside one level of subdirectory (e.g. train/rx_001.json,
+    test/rx_050.json, validation/rx_010.json) as training dataset ZIPs
+    commonly use this layout.  Rejects absolute paths, '..' components,
+    and paths deeper than 2 levels.
+    """
     p = Path(name)
     if p.is_absolute():
         return False
-    # Reject any component that is '..'
     if ".." in p.parts:
         return False
-    # Must be a plain filename ending in .json
-    if len(p.parts) != 1:
+    if len(p.parts) > 2:
         return False
-    return name.endswith(".json")
+    return True
 
 
 def _migrate_v1(data: dict) -> dict:
@@ -308,10 +312,27 @@ def import_zip(src_path: str,
 
     with zipfile.ZipFile(src_path, "r") as zf:
         for name in zf.namelist():
+            # Skip directory entries
+            if name.endswith("/"):
+                continue
+
             # Safety check
             if not _safe_archive_name(name):
                 summary.skipped += 1
                 summary.details.append(f"SKIPPED (unsafe path): {name}")
+                continue
+
+            # Silently skip non-JSON files (images, metadata files, etc.)
+            if Path(name).suffix.lower() != ".json":
+                continue
+
+            # Silently skip known metadata files (belong to dataset ZIPs)
+            if Path(name).name in ("manifest.json", "README.txt", "readme.txt",
+                                   "README.md", "readme.md"):
+                continue
+
+            # Silently skip subdirectory files (those belong in dataset_importer)
+            if len(Path(name).parts) > 1:
                 continue
 
             # Parse the JSON

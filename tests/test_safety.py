@@ -417,15 +417,21 @@ class TestFeedback:
 
     def test_import_zip_path_traversal_blocked(self):
         """ZIP entries with path traversal are rejected."""
-        import zipfile
         from ocr.feedback import _safe_archive_name
 
-        # These paths must be blocked
+        # These paths must be blocked regardless
         assert not _safe_archive_name("../evil.json")
         assert not _safe_archive_name("/absolute/path.json")
-        assert not _safe_archive_name("subdir/file.json")
-        assert not _safe_archive_name("file.txt")       # wrong extension
-        # This is OK
+        assert not _safe_archive_name("a/b/c/deep.json")  # > 2 parts
+
+        # One-level subdirs are allowed (dataset ZIPs use train/, validation/, test/)
+        assert _safe_archive_name("subdir/file.json")
+        assert _safe_archive_name("train/rx_001.json")
+
+        # Extension check is NOT done here — import_zip skips non-.json separately
+        assert _safe_archive_name("file.txt")
+
+        # Flat JSON is always OK
         assert _safe_archive_name("valid-sample.json")
 
     def test_import_new_only_skips_existing_id(self):
