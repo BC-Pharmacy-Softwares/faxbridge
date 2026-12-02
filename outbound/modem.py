@@ -100,11 +100,11 @@ def classify_status(status: int) -> str:
     """Map a FaxComEx job Status bitmask to SENDING/RETRYING/WAITING/SENT/FAILED."""
     if status & FJS_COMPLETED:
         return SENT
-    if status & (FJS_CANCELED | FJS_CANCELING | FJS_RETRIES_EXCEEDED | FJS_FAILED):
+    if status & (FJS_CANCELED | FJS_RETRIES_EXCEEDED | FJS_FAILED):
         return FAILED
     if status & FJS_RETRYING:
         return RETRYING
-    if status & (FJS_PAUSED | FJS_NOLINE):
+    if status & (FJS_PAUSED | FJS_NOLINE | FJS_CANCELING):
         return WAITING
     return SENDING
 
@@ -131,18 +131,6 @@ def _connect():
 
 def _norm_id(job_id) -> str:
     return str(job_id).strip().lower()
-
-
-def _norm_nanp(digits: str) -> str:
-    """Strip leading '1' country code from an 11-digit North American number.
-
-    Windows Fax stores the dialled string (with prefix) as the recipient
-    number, so '18882933691' and '8882933691' are the same subscriber.
-    Comparing the last 10 digits handles both representations.
-    """
-    if len(digits) == 11 and digits.startswith("1"):
-        return digits[1:]
-    return digits
 
 
 def dial_string(to_fax: str, prefix: str = "") -> str:
@@ -183,14 +171,13 @@ def submit_fax(tiff_path: str, to_fax: str, to_name: str = "",
     return _norm_id(job_id)
 
 
-def check_job(job_id: str, to_fax: str = "") -> tuple[str, str]:
+def check_job(job_id: str) -> tuple[str, str]:
     """Return (state, detail) for a Windows Fax job.
 
     state is SENDING / RETRYING / WAITING while Windows still holds the job in
     its Outbox, SENT or FAILED once it is finished.
 
-    to_fax is the dialled number; when supplied it is used as a secondary key
-    when searching the Sent archive (Windows sometimes reassigns job IDs).
+    A job missing from the queue and archive remains unconfirmed.
     """
     job_id = _norm_id(job_id)
     server = _connect()
@@ -213,36 +200,17 @@ def check_job(job_id: str, to_fax: str = "") -> tuple[str, str]:
         logger.debug("Modem: job %s status %s (%#x) %s", job_id, state, status, detail)
         return state, detail
 
-    # ── 2. Gone from Outbox — search the Sent archive ────────────────────────
-    # Iterate the full archive (not just first 100) to confirm delivery.
-    # Windows moves successfully sent jobs here; failed/cancelled jobs may
-    # simply disappear — so NOT finding it here means FAILED, not SENT.
-    to_digits = "".join(c for c in (to_fax or "") if c.isdigit())
+    # Windows uses the outbound job ID to retrieve the archived message.
+    # The job can leave the queue before it appears in Sent Items.
     try:
-        msgs = server.Folders.OutgoingArchive.GetMessages(0)   # 0 = no limit
-        msgs.MoveFirst()
-        while not msgs.AtEOF:
-            m = msgs.Message
-            if _norm_id(m.Id) == job_id:
-                return SENT, f"Delivered — {m.Pages} page(s) at {m.TransmissionEnd}"
-            # Secondary match: same destination number, sent recently (within 2 h)
-            if to_digits:
-                try:
-                    m_digits = "".join(c for c in str(m.RecipientFaxNumber) if c.isdigit())
-                    end_time = m.TransmissionEnd  # COM datetime
-                    # Normalise both sides: strip leading '1' on 11-digit NANP numbers
-                    # so that '18882933691' (dialled with prefix) == '8882933691' (original).
-                    if m_digits[-10:] == to_digits[-10:] and len(to_digits) >= 10:
-                        return SENT, f"Delivered (matched by fax number) — {m.Pages} page(s) at {end_time}"
-                except Exception:
-                    pass
-            msgs.MoveNext()
+        message = server.Folders.OutgoingArchive.GetMessage(job_id)
     except Exception as e:
-        logger.warning("Modem: could not read Sent archive for job %s: %s", job_id, e)
+        logger.debug("Modem: Sent Items lookup for job %s: %s", job_id, e)
+        message = None
+    if message is not None:
+        return SENT, "Delivered — confirmed in Windows Fax Sent Items"
 
-    # Job is gone from Outbox but NOT in Sent archive → it failed or was cancelled.
-    logger.warning("Modem: job %s not in Outbox or Sent archive — treating as failed", job_id)
-    return FAILED, "Not found in Windows Fax Sent Items — fax likely failed or was cancelled"
+    return WAITING, "Waiting for Windows Fax to confirm delivery or failure"
 
 
 def wait_for_job(job_id: str, timeout: int = 300, interval: int = 5) -> tuple[str, str]:
