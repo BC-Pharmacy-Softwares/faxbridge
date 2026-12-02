@@ -232,7 +232,7 @@ def check_job(job_id: str, to_fax: str = "") -> tuple[str, str]:
                     end_time = m.TransmissionEnd  # COM datetime
                     # Normalise both sides: strip leading '1' on 11-digit NANP numbers
                     # so that '18882933691' (dialled with prefix) == '8882933691' (original).
-                    if _norm_nanp(m_digits) == _norm_nanp(to_digits):
+                    if m_digits[-10:] == to_digits[-10:] and len(to_digits) >= 10:
                         return SENT, f"Delivered (matched by fax number) — {m.Pages} page(s) at {end_time}"
                 except Exception:
                     pass

@@ -399,7 +399,8 @@ def update_send_status(config, send_id: str, status: str, note: str = "",
     The row is found by Send ID (the number WinRx puts in the job file name,
     e.g. 1136faxfile.xml → 1136). If that isn't available, the newest
     'Send in Progress' row with the same file name or fax number is used.
-    A row is only changed while it still says 'Send in Progress' and, when
+    A row is only changed while it still says 'Send in Progress' (or says 'Failed' and the
+    job is now confirmed 'Sent', which corrects a wrong failure) and, when
     both are known, its fax number matches — so other rows are never touched.
 
     Returns True if a row was updated.
@@ -444,7 +445,9 @@ def update_send_status(config, send_id: str, status: str, note: str = "",
                                send_id, fax_num, stems)
                 return False
             key, current, row_fax = row
-            if (current or "").strip() != IN_PROGRESS:
+            cur_status = (current or "").strip()
+            correcting = status == "Sent" and cur_status == "Failed"
+            if cur_status != IN_PROGRESS and not correcting:
                 logger.info("update_send_status: %s already shows '%s' — left unchanged", how, current)
                 return False
             if fax_num and row_fax and not _same_fax(row_fax, fax_num):
@@ -453,9 +456,9 @@ def update_send_status(config, send_id: str, status: str, note: str = "",
                 return False
 
             sets, params = [f"[{st_col}] = ?"], [status]
-            if note and s["note"]:
+            if (note or correcting) and s["note"]:
                 sets.append(f"[{s['note']}] = ?")
-                params.append(note[:200])
+                params.append((note or "")[:200])
             cur.execute(f"UPDATE dbo.WINMAIL_SENDLOG SET {', '.join(sets)} WHERE [{key_col}] = ?",
                         params + [key])
             cn.commit()

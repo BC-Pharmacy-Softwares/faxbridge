@@ -247,6 +247,9 @@ class WinRxMonitor:
                     job = parse_job(xml_path)
                     if self.on_sent:
                         self.on_sent(job)
+                    if time.time() - xml_path.stat().st_mtime < 3 * 86400:
+                        self._update_winrx_status(xml_path, "Sent", "Delivered",
+                                                  doc_path=job.doc_path, fax_num=job.fax_num)
                 except Exception as e:
                     logger.warning("load_history: could not load sent job %s: %s",
                                    xml_path.name, e)
