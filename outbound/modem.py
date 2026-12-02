@@ -133,6 +133,18 @@ def _norm_id(job_id) -> str:
     return str(job_id).strip().lower()
 
 
+def _norm_nanp(digits: str) -> str:
+    """Strip leading '1' country code from an 11-digit North American number.
+
+    Windows Fax stores the dialled string (with prefix) as the recipient
+    number, so '18882933691' and '8882933691' are the same subscriber.
+    Comparing the last 10 digits handles both representations.
+    """
+    if len(digits) == 11 and digits.startswith("1"):
+        return digits[1:]
+    return digits
+
+
 def dial_string(to_fax: str, prefix: str = "") -> str:
     """Digits of the fax number, with the configured dial prefix (e.g. '9,1') in front."""
     digits = "".join(c for c in to_fax if c.isdigit())
@@ -216,10 +228,11 @@ def check_job(job_id: str, to_fax: str = "") -> tuple[str, str]:
             # Secondary match: same destination number, sent recently (within 2 h)
             if to_digits:
                 try:
-                    import datetime as _dt
                     m_digits = "".join(c for c in str(m.RecipientFaxNumber) if c.isdigit())
                     end_time = m.TransmissionEnd  # COM datetime
-                    if m_digits == to_digits:
+                    # Normalise both sides: strip leading '1' on 11-digit NANP numbers
+                    # so that '18882933691' (dialled with prefix) == '8882933691' (original).
+                    if _norm_nanp(m_digits) == _norm_nanp(to_digits):
                         return SENT, f"Delivered (matched by fax number) — {m.Pages} page(s) at {end_time}"
                 except Exception:
                     pass
