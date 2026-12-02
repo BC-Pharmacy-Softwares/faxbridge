@@ -11,6 +11,8 @@ from typing import Optional
 import customtkinter as ctk
 from tkinter import messagebox
 
+from inbound.winrx_files import resolve_fax_path, sender_label
+
 logger = logging.getLogger(__name__)
 
 BRAND_AMBER  = "#FFB000"
@@ -64,7 +66,7 @@ class FaxInboxTab(ctk.CTkFrame):
         toolbar = ctk.CTkFrame(self, fg_color="transparent")
         toolbar.pack(fill="x", padx=14, pady=(10, 4))
 
-        ctk.CTkLabel(toolbar, text="Fax Inbox",
+        ctk.CTkLabel(toolbar, text="WinRx Inbound",
                      font=("Segoe UI", 14, "bold")).pack(side="left")
 
         self._unread_badge = ctk.CTkLabel(
@@ -234,7 +236,7 @@ class FaxInboxTab(ctk.CTkFrame):
         frame.pack_propagate(False)
 
         date_str = _fmt_date(str(row.get("EntryDate") or ""))
-        name     = _trunc(str(row.get("NAME") or row.get("FAXNUM") or "Unknown"), 16)
+        name     = _trunc(sender_label(row), 16)
         pages    = str(row.get("PAGES") or "?")
         bold     = "bold" if unread else "normal"
 
@@ -271,7 +273,7 @@ class FaxInboxTab(ctk.CTkFrame):
     def _select(self, fax_id: int) -> None:
         # Highlight selected row
         for fid, frame in self._row_widgets.items():
-            frame.configure(fg_color=(BRAND_AMBER + "33", "#3a2a10") if fid == fax_id
+            frame.configure(fg_color=("#FFF0C2", "#3a2a10") if fid == fax_id
                             else ("gray96", "gray13"))
 
         self._selected_id = fax_id
@@ -286,24 +288,30 @@ class FaxInboxTab(ctk.CTkFrame):
             threading.Thread(
                 target=self._do_mark_read, args=(fax_id,), daemon=True).start()
 
-        filename = str(row.get("FILENAME") or "")
-        self._load_document(filename, row)
+        self._load_document(row)
 
     def _do_mark_read(self, fax_id: int) -> None:
         from db.winrx import mark_read
         mark_read(self.config, fax_id)
         self.after(0, self.refresh)
 
-    def _load_document(self, filename: str, row: dict) -> None:
+    def _fax_path(self, row: dict) -> Optional[Path]:
+        return resolve_fax_path(str(row.get("FILENAME") or ""),
+                                getattr(self.config, "winrx_fax_folder", ""))
+
+    def _load_document(self, row: dict) -> None:
         self._doc = None
         self._page_index = 0
-        path = Path(filename)
+        filename = str(row.get("FILENAME") or "")
 
         if not filename:
             self._show_placeholder("No file path recorded for this fax.")
             return
-        if not path.exists():
-            self._show_placeholder(f"File not found:\n{filename}")
+        path = self._fax_path(row)
+        if path is None:
+            self._show_placeholder(
+                f"File not found:\n{filename}\n\n"
+                f"Looked in and above the WinRx Fax Folder set in Settings.")
             return
 
         try:
@@ -313,7 +321,7 @@ class FaxInboxTab(ctk.CTkFrame):
             self._show_placeholder(f"Cannot open file:\n{e}")
             return
 
-        sender = str(row.get("NAME") or row.get("FAXNUM") or "")
+        sender = sender_label(row)
         self._viewer_info.configure(
             text=f"From: {sender}  ·  {self._doc.page_count} page(s)",
             text_color=("gray30", "gray70"),
@@ -377,10 +385,12 @@ class FaxInboxTab(ctk.CTkFrame):
         row = next((r for r in self._rows if r.get("ID") == self._selected_id), None)
         if not row:
             return
-        path = str(row.get("FILENAME") or "")
-        if not path or not Path(path).exists():
-            messagebox.showwarning("File not found", f"Cannot find:\n{path}")
+        found = self._fax_path(row)
+        if found is None:
+            messagebox.showwarning("File not found",
+                                   f"Cannot find:\n{row.get('FILENAME') or ''}")
             return
+        path = str(found)
         try:
             if sys.platform == "win32":
                 os.startfile(path)
@@ -401,11 +411,12 @@ class FaxInboxTab(ctk.CTkFrame):
                                    "Please select a fax from the list first.")
             return
 
-        path_str = str(row.get("FILENAME") or "")
-        if not path_str or not Path(path_str).exists():
+        found = self._fax_path(row)
+        if found is None:
             messagebox.showwarning("File Not Found",
-                                   f"Cannot find fax file:\n{path_str}")
+                                   f"Cannot find fax file:\n{row.get('FILENAME') or ''}")
             return
+        path_str = str(found)
 
         # Show spinner-style label while OCR runs in background
         self._ocr_erx_btn.configure(text="⏳ Running…", state="disabled")

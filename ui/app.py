@@ -182,25 +182,15 @@ class FaxBridgeApp(ctk.CTk):
         self.tabs = ctk.CTkTabview(self)
         self.tabs.pack(fill="both", expand=True, padx=12, pady=12)
 
-        for name in ("Fax Inbox", "Inbound", "WinRx Outgoing",
-                      "Send Fax", "Send Log", "Settings"):
+        for name in ("WinRx Inbound", "WinRx Outgoing", "WinRx Fax Status",
+                      "Send Fax", "Settings"):
             self.tabs.add(name)
 
         self.fax_inbox_tab = FaxInboxTab(
-            self.tabs.tab("Fax Inbox"),
+            self.tabs.tab("WinRx Inbound"),
             self.config,
         )
         self.fax_inbox_tab.pack(fill="both", expand=True)
-
-        self.inbound_tab = InboundTab(
-            self.tabs.tab("Inbound"),
-            self.config,
-            watcher_start_cb=self._start_watching,
-            watcher_stop_cb=self._stop_watching,
-            push_cb=self._manual_push,
-            scan_now_cb=self._scan_now,
-        )
-        self.inbound_tab.pack(fill="both", expand=True)
 
         self.winrx_tab = WinRxTab(
             self.tabs.tab("WinRx Outgoing"),
@@ -219,7 +209,7 @@ class FaxBridgeApp(ctk.CTk):
         self.outbound_tab.pack(fill="both", expand=True)
 
         self.send_log_tab = SendLogTab(
-            self.tabs.tab("Send Log"),
+            self.tabs.tab("WinRx Fax Status"),
             self.config,
         )
         self.send_log_tab.pack(fill="both", expand=True)
@@ -230,6 +220,16 @@ class FaxBridgeApp(ctk.CTk):
             save_callback=self._on_settings_saved,
         )
         self.settings_tab.pack(fill="both", expand=True)
+
+        self.inbound_tab = InboundTab(
+            self.settings_tab.inbound_host,
+            self.config,
+            watcher_start_cb=self._start_watching,
+            watcher_stop_cb=self._stop_watching,
+            push_cb=self._manual_push,
+            scan_now_cb=self._scan_now,
+        )
+        self.inbound_tab.pack(fill="both", expand=True)
 
     # ── Watcher control ──────────────────────────────────────────────────────
 
@@ -437,8 +437,8 @@ class FaxBridgeApp(ctk.CTk):
         threading.Thread(target=_run, daemon=True, name="auto-ocr").start()
 
     def _open_erx_review(self, fields: dict, fax_path: str) -> None:
-        """Open the eRx review dialog on the main thread and switch to Fax Inbox."""
-        self.tabs.set("Fax Inbox")
+        """Open the eRx review dialog on the main thread and switch to WinRx Inbound."""
+        self.tabs.set("WinRx Inbound")
         from ui.dialogs.erx_review import ErxReviewDialog
         ErxReviewDialog(self, self.config, fields, fax_path=fax_path)
 

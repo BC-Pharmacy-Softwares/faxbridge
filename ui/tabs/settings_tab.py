@@ -98,9 +98,9 @@ def _is_real_python(path: str) -> bool:
         return False
 
 
-class SettingsTab(ctk.CTkScrollableFrame):
+class SettingsTab(ctk.CTkFrame):
     def __init__(self, master, config, save_callback: Optional[Callable] = None):
-        super().__init__(master)
+        super().__init__(master, fg_color="transparent")
         self.config = config
         self._save_cb = save_callback
         self._vars: dict[str, ctk.StringVar | ctk.BooleanVar] = {}
@@ -109,36 +109,51 @@ class SettingsTab(ctk.CTkScrollableFrame):
     # ── Layout ──────────────────────────────────────────────────────────────
 
     def _build(self) -> None:
-        self._section_inbound()
-        self._section_winrx()
-        self._section_ocr()
-        self._section_training()
-        self._section_outbound()
-        self._section_company()
-
-        # Save button
         ctk.CTkButton(
             self, text="Save Settings", height=40,
             font=("", 13, "bold"),
             fg_color="#FFB000", hover_color="#E6A000",
             text_color="#1E1625",
             command=self._save,
-        ).pack(fill="x", padx=6, pady=(16, 8))
+        ).pack(side="bottom", fill="x", padx=6, pady=(6, 8))
+
+        self.pages = ctk.CTkTabview(self, height=0)
+        self.pages.pack(fill="both", expand=True)
+        for name in ("Inbound", "Outbound", "WinRx Database", "OCR"):
+            self.pages.add(name)
+
+        # Inbound page isn't scrollable: the inbound activity list below scrolls itself.
+        self._page = self.pages.tab("Inbound")
+        self._section_inbound()
+        self.inbound_host = ctk.CTkFrame(self._page, fg_color="transparent")
+        self.inbound_host.pack(fill="both", expand=True)
+
+        self._page = self._scroll_page("Outbound")
+        self._section_outbound_folder()
+        self._section_outbound()
+        self._section_company()
+
+        self._page = self._scroll_page("WinRx Database")
+        self._section_winrx()
+
+        self._page = self._scroll_page("OCR")
+        self._section_ocr()
+        self._section_training()
+
+    def _scroll_page(self, name: str) -> ctk.CTkScrollableFrame:
+        page = ctk.CTkScrollableFrame(self.pages.tab(name), fg_color="transparent")
+        page.pack(fill="both", expand=True)
+        return page
 
     def _section_inbound(self) -> None:
-        self._header("FAX FOLDERS")
+        self._header("INBOUND FAX FOLDERS")
         f = self._card()
 
-        # ── Inbound ──────────────────────────────────────────────────────────
-        ctk.CTkLabel(
-            f, text="INBOUND", font=("", 10, "bold"), text_color="gray", anchor="w",
-        ).grid(row=0, column=0, columnspan=3, padx=10, pady=(8, 0), sticky="w")
         self._field(f, "Inbound Fax Folder", "fax_receive_folder",
                     r"C:\Users\User\Documents\Brother\Received", browse="folder", row=1)
         self._field(f, "WinRx Fax Folder", "winrx_fax_folder",
                     r"C:\WinRx\FaxIn", browse="folder", row=2)
 
-        # Save format
         ctk.CTkLabel(f, text="Save Format", width=170, anchor="w").grid(
             row=3, column=0, padx=(10, 4), pady=7, sticky="w")
         self._vars["save_format"] = ctk.StringVar(
@@ -156,23 +171,18 @@ class SettingsTab(ctk.CTkScrollableFrame):
             variable=self._vars["auto_copy_inbound"],
         ).grid(row=4, column=0, columnspan=3, padx=10, pady=(2, 6), sticky="w")
 
-        # ── Separator ─────────────────────────────────────────────────────────
-        ctk.CTkFrame(f, height=1, fg_color=("gray80", "gray30")).grid(
-            row=5, column=0, columnspan=3, padx=10, pady=(4, 0), sticky="ew")
-
-        # ── Outbound ─────────────────────────────────────────────────────────
-        ctk.CTkLabel(
-            f, text="OUTBOUND", font=("", 10, "bold"), text_color="gray", anchor="w",
-        ).grid(row=6, column=0, columnspan=3, padx=10, pady=(8, 0), sticky="w")
+    def _section_outbound_folder(self) -> None:
+        self._header("WINRX OUTGOING FAX JOBS")
+        f = self._card()
         self._field(f, "Outgoing Fax Jobs Folder", "outgoing_fax_folder",
-                    r"D:\WinRX\pdf\FAXES\Outgoing Fax", browse="folder", row=7)
+                    r"D:\WinRX\pdf\FAXES\Outgoing Fax", browse="folder", row=0)
 
         self._vars["auto_monitor_outgoing"] = ctk.BooleanVar(
             value=getattr(self.config, "auto_monitor_outgoing", True))
         ctk.CTkCheckBox(
             f, text="Auto-start monitoring on launch",
             variable=self._vars["auto_monitor_outgoing"],
-        ).grid(row=8, column=0, columnspan=3, padx=10, pady=(2, 10), sticky="w")
+        ).grid(row=1, column=0, columnspan=3, padx=10, pady=(2, 10), sticky="w")
 
     def _section_winrx(self) -> None:
         self._header("WINRX  (SQL Server connection)")
@@ -252,7 +262,7 @@ class SettingsTab(ctk.CTkScrollableFrame):
         self._vars["ocr_enabled"] = ctk.BooleanVar(
             value=getattr(self.config, "ocr_enabled", True))
         ctk.CTkCheckBox(
-            f, text="Enable 'OCR → eRx' button in Fax Inbox",
+            f, text="Enable 'OCR → eRx' button in WinRx Inbound",
             variable=self._vars["ocr_enabled"],
         ).grid(row=0, column=0, columnspan=3, padx=10, pady=(10, 4), sticky="w")
 
@@ -440,7 +450,7 @@ class SettingsTab(ctk.CTkScrollableFrame):
             messagebox.showinfo(
                 "OCR Engine Installed",
                 "rapidocr-onnxruntime installed successfully.\n\n"
-                "The 'OCR → eRx' button in the Fax Inbox can now process\n"
+                "The 'OCR → eRx' button in WinRx Inbound can now process\n"
                 "image-only faxes and TIF files.",
             )
         else:
@@ -894,11 +904,11 @@ class SettingsTab(ctk.CTkScrollableFrame):
     # ── Helpers ──────────────────────────────────────────────────────────────
 
     def _header(self, title: str) -> None:
-        ctk.CTkLabel(self, text=title, font=("", 12, "bold")).pack(
+        ctk.CTkLabel(self._page, text=title, font=("", 12, "bold")).pack(
             anchor="w", padx=6, pady=(14, 4))
 
     def _card(self) -> ctk.CTkFrame:
-        f = ctk.CTkFrame(self, corner_radius=8)
+        f = ctk.CTkFrame(self._page, corner_radius=8)
         f.pack(fill="x", padx=6, pady=(0, 4))
         f.grid_columnconfigure(1, weight=1)
         return f

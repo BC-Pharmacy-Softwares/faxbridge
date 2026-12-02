@@ -119,7 +119,7 @@ class SendLogTab(ctk.CTkFrame):
         toolbar = ctk.CTkFrame(self, fg_color="transparent")
         toolbar.pack(fill="x", padx=14, pady=(10, 4))
 
-        ctk.CTkLabel(toolbar, text="Send Log",
+        ctk.CTkLabel(toolbar, text="WinRx Fax Status",
                      font=("Segoe UI", 14, "bold")).pack(side="left")
 
         ctk.CTkButton(

@@ -67,7 +67,7 @@ class InboundTab(ctk.CTkFrame):
         self._dot.pack(side="left", padx=(14, 6), pady=10)
 
         self._status_lbl = ctk.CTkLabel(
-            status_card, text="Not watching  —  configure folders in Settings",
+            status_card, text="Not watching  —  set the folders above",
             anchor="w", font=("Segoe UI", 12),
         )
         self._status_lbl.pack(side="left", fill="x", expand=True, pady=10)
@@ -157,7 +157,7 @@ class InboundTab(ctk.CTkFrame):
                 fg_color=BRAND_PLUM, hover_color="#6a2f5c",
             )
             self._status_lbl.configure(
-                text="Not watching  —  configure folders in Settings")
+                text="Not watching  —  set the folders above")
 
     def add_log(self, src: str, dest: str, status: str = "Pushed",
                 error: str = "") -> None:
