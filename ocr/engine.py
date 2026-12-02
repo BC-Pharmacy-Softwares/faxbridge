@@ -3,21 +3,95 @@
 Fast path:  PyMuPDF text extraction (zero extra deps; works for text-layer PDFs).
 Fallback:   rapidocr-onnxruntime (bundled in the exe; pure Python ONNX models).
             All processing is local — no data leaves the machine (PIPA compliant).
+
+Structured output
+-----------------
+``extract_structured(path)`` returns an ``OCRDocument`` with per-detection
+bounding boxes, confidence scores, page numbers and reading order.
+
+Backward compatibility
+----------------------
+``extract_text(path)`` continues to work for callers that only need plain text.
 """
+from __future__ import annotations
+
 import logging
-import sys
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Optional
 
 logger = logging.getLogger(__name__)
 
 
-def _patch_rapidocr_path() -> None:
-    """When frozen by PyInstaller, rapidocr looks for models relative to its
-    __file__ inside sys._MEIPASS.  collect_data_files() puts them there, so
-    this is a no-op in a correctly built exe.  In a dev run __file__ is the
-    real site-packages path and models are already next to the .py files."""
-    pass  # no manual patching needed — RapidOCR uses __file__-relative paths
+# ---------------------------------------------------------------------------
+# Structured output data classes
+# ---------------------------------------------------------------------------
 
+@dataclass
+class OCRDetection:
+    """A single text region from OCR."""
+    text: str
+    page: int                    # 0-based page index
+    bbox: list                   # [[x0,y0],[x1,y1],[x2,y2],[x3,y3]] in pixels
+    bbox_norm: list              # same, normalised to [0,1] by page dimensions
+    confidence: float            # 0.0–1.0; -1.0 if unknown (pymupdf text layer)
+    reading_order: int           # sort index within the page (top-left → bottom-right)
+    method: str                  # 'pymupdf' | 'rapidocr'
+    is_low_confidence: bool = False   # True when confidence < LOW_CONF_THRESHOLD
+
+
+@dataclass
+class OCRPage:
+    """All detections for one page."""
+    page_index: int
+    width: float                 # pixels at extraction DPI
+    height: float
+    method: str                  # 'pymupdf' | 'rapidocr' | 'empty'
+    detections: list[OCRDetection] = field(default_factory=list)
+
+    @property
+    def text(self) -> str:
+        """Reconstruct page text in reading order."""
+        ordered = sorted(self.detections, key=lambda d: d.reading_order)
+        return "\n".join(d.text for d in ordered)
+
+
+@dataclass
+class OCRDocument:
+    """Full structured OCR result for a document."""
+    path: str
+    pages: list[OCRPage] = field(default_factory=list)
+
+    @property
+    def text(self) -> str:
+        return "\n\n".join(p.text for p in self.pages)
+
+    @property
+    def method(self) -> str:
+        methods = {p.method for p in self.pages if p.method not in ("empty", "")}
+        if not methods:
+            return "unsupported"
+        if len(methods) == 1:
+            return next(iter(methods))
+        return "mixed"
+
+    @property
+    def all_detections(self) -> list[OCRDetection]:
+        return [d for page in self.pages for d in page.detections]
+
+
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
+
+LOW_CONF_THRESHOLD = 0.40   # detections below this are flagged but kept
+MIN_PYMUPDF_CHARS  = 50     # minimum chars to trust pymupdf text layer
+RASTERISE_DPI      = 200    # DPI for page rasterisation
+
+
+# ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
 
 def _has_rapidocr() -> bool:
     try:
@@ -27,16 +101,61 @@ def _has_rapidocr() -> bool:
         return False
 
 
-def _extract_via_pymupdf(path: Path) -> str:
+def _pymupdf_page_text(page) -> str:
+    """Extract plain text from a PyMuPDF page."""
+    return page.get_text("text")
+
+
+def _pymupdf_page_structured(page, page_index: int) -> OCRPage:
+    """Extract structured detections from a pymupdf text-layer page.
+
+    Uses get_text('dict') to retrieve word positions.  Each word becomes an
+    OCRDetection with a bounding box; confidence is -1.0 (not available from
+    the text layer).
+    """
     import fitz
-    doc = fitz.open(str(path))
-    pages = [page.get_text("text") for page in doc]
-    doc.close()
-    return "\n".join(pages)
+    pw = page.rect.width
+    ph = page.rect.height
+
+    ocr_page = OCRPage(
+        page_index=page_index,
+        width=pw,
+        height=ph,
+        method="pymupdf",
+    )
+
+    # get_text('words') returns (x0, y0, x1, y1, word, block_no, line_no, word_no)
+    words = page.get_text("words")
+    if not words:
+        return ocr_page
+
+    order = 0
+    for x0, y0, x1, y1, word_text, *_ in words:
+        word_text = word_text.strip()
+        if not word_text:
+            continue
+        bbox = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+        bbox_norm = [
+            [x0 / pw, y0 / ph], [x1 / pw, y0 / ph],
+            [x1 / pw, y1 / ph], [x0 / pw, y1 / ph],
+        ] if pw > 0 and ph > 0 else bbox
+
+        ocr_page.detections.append(OCRDetection(
+            text=word_text,
+            page=page_index,
+            bbox=bbox,
+            bbox_norm=bbox_norm,
+            confidence=-1.0,
+            reading_order=order,
+            method="pymupdf",
+        ))
+        order += 1
+
+    return ocr_page
 
 
-def _rasterise_pages(path: Path, dpi: int = 200) -> list:
-    """Return a list of numpy arrays (one per page/frame), RGB."""
+def _rasterise_pdf_pages(path: Path, dpi: int = RASTERISE_DPI) -> list:
+    """Return list of (numpy_array_RGB, width_px, height_px) per page."""
     import fitz
     import numpy as np
     from PIL import Image
@@ -46,12 +165,13 @@ def _rasterise_pages(path: Path, dpi: int = 200) -> list:
     for page in doc:
         pix = page.get_pixmap(dpi=dpi, alpha=False)
         img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
-        frames.append(np.array(img))
+        frames.append((np.array(img), pix.width, pix.height))
     doc.close()
     return frames
 
 
 def _rasterise_tif(path: Path) -> list:
+    """Return list of (numpy_array_RGB, width_px, height_px) per TIFF frame."""
     import numpy as np
     from PIL import Image
 
@@ -59,7 +179,8 @@ def _rasterise_tif(path: Path) -> list:
     frames = []
     try:
         while True:
-            frames.append(np.array(img.copy().convert("RGB")))
+            frame = img.copy().convert("RGB")
+            frames.append((np.array(frame), frame.width, frame.height))
             img.seek(img.tell() + 1)
     except EOFError:
         pass
@@ -67,45 +188,44 @@ def _rasterise_tif(path: Path) -> list:
 
 
 def _bbox_top(bbox) -> float:
-    """Return the top-centre Y of a RapidOCR bounding box (4 corners, [[x,y],...])."""
-    ys = [pt[1] for pt in bbox]
-    return min(ys)
+    return min(pt[1] for pt in bbox)
 
 
 def _bbox_left(bbox) -> float:
     return min(pt[0] for pt in bbox)
 
 
-def _layout_text(result, line_gap_ratio: float = 0.6, min_confidence: float = 0.3) -> str:
-    """Reconstruct spatial reading order from RapidOCR detections.
+def _rapidocr_page_structured(raw_result, page_index: int,
+                               width: float, height: float) -> OCRPage:
+    """Convert a RapidOCR page result into an OCRPage with detections.
 
-    Groups detections into horizontal bands by Y position (top-to-bottom),
-    then sorts each band left-to-right. This preserves multi-column layout
-    so patient, prescriber and medication fields stay in readable order.
-
-    line_gap_ratio: fraction of median line height used as the row-merge
-    threshold — detections whose tops are within this distance of the
-    current band's top are considered the same line.
-    min_confidence: detections below this score are dropped.
+    raw_result: list of [bbox, text, confidence] from rapidocr.
+    Low-confidence detections are retained and flagged (not discarded).
     """
-    # Filter low-confidence hits
-    items = [(bbox, text, score) for bbox, text, score in result
-             if (score or 0) >= min_confidence]
-    if not items:
-        return ""
+    ocr_page = OCRPage(
+        page_index=page_index,
+        width=width,
+        height=height,
+        method="rapidocr",
+    )
 
-    # Sort all detections top-to-bottom
+    if not raw_result:
+        ocr_page.method = "empty"
+        return ocr_page
+
+    # Sort top-to-bottom for reading order
+    items = list(raw_result)
     items.sort(key=lambda x: _bbox_top(x[0]))
 
-    # Estimate median line height from bbox heights
+    # Estimate median line height for reading-order band grouping
     heights = []
     for bbox, _, _ in items:
         ys = [pt[1] for pt in bbox]
         heights.append(max(ys) - min(ys))
     median_h = sorted(heights)[len(heights) // 2] if heights else 20
-    threshold = max(median_h * line_gap_ratio, 8)
+    threshold = max(median_h * 0.6, 8)
 
-    # Group into horizontal bands
+    # Group into horizontal bands, then sort each band left-to-right
     bands: list[list] = []
     for item in items:
         top = _bbox_top(item[0])
@@ -114,75 +234,138 @@ def _layout_text(result, line_gap_ratio: float = 0.6, min_confidence: float = 0.
         else:
             bands.append([item])
 
-    # Within each band sort left-to-right, then join
-    lines = []
+    order = 0
     for band in bands:
         band.sort(key=lambda x: _bbox_left(x[0]))
-        lines.append("  ".join(text for _, text, _ in band))
+        for bbox, text, score in band:
+            conf = float(score) if score is not None else 0.0
+            # Normalise bbox coordinates
+            if width > 0 and height > 0:
+                bbox_norm = [[pt[0] / width, pt[1] / height] for pt in bbox]
+            else:
+                bbox_norm = bbox
+            ocr_page.detections.append(OCRDetection(
+                text=str(text).strip(),
+                page=page_index,
+                bbox=bbox,
+                bbox_norm=bbox_norm,
+                confidence=conf,
+                reading_order=order,
+                method="rapidocr",
+                is_low_confidence=(conf < LOW_CONF_THRESHOLD),
+            ))
+            order += 1
 
-    return "\n".join(lines)
+    return ocr_page
 
 
-def _ocr_rapidocr(frames: list) -> str:
-    from rapidocr_onnxruntime import RapidOCR
-    # Let RapidOCR find its own models relative to its package __file__.
-    # collect_data_files("rapidocr_onnxruntime") in the spec ensures the
-    # model files are placed next to the package code in sys._MEIPASS.
-    engine = RapidOCR()
-    all_text = []
-    for frame in frames:
-        result, _ = engine(frame)
-        if result:
-            all_text.append(_layout_text(result))
-    return "\n\n".join(all_text)
+def _get_rapidocr_engine():
+    """Return a RapidOCR engine instance (created once per process)."""
+    if not hasattr(_get_rapidocr_engine, "_engine"):
+        from rapidocr_onnxruntime import RapidOCR
+        _get_rapidocr_engine._engine = RapidOCR()
+    return _get_rapidocr_engine._engine
 
 
-def extract_text(path: Path) -> tuple[str, str]:
-    """Return (text, method).
+# ---------------------------------------------------------------------------
+# Public structured API
+# ---------------------------------------------------------------------------
 
-    method: 'pymupdf' | 'rapidocr' | 'not-installed' | 'error:<msg>' | 'unsupported'
-    The error variant embeds the exception message so callers can display it.
+def extract_structured(path: Path) -> OCRDocument:
+    """Return an OCRDocument with per-detection structured information.
+
+    Per-page strategy:
+      - PDF with usable text layer → PyMuPDF structured extraction.
+      - PDF image page (no text) → RapidOCR with per-page fallback.
+      - TIFF → RapidOCR for all frames.
     """
     suffix = path.suffix.lower()
+    doc = OCRDocument(path=str(path))
 
     if suffix == ".pdf":
         try:
-            text = _extract_via_pymupdf(path)
-            if len(text.strip()) > 50:
-                logger.debug("OCR via PyMuPDF text layer: %s", path.name)
-                return text, "pymupdf"
-        except Exception as e:
-            logger.warning("PyMuPDF text extraction failed: %s", e)
+            import fitz
+            pdf = fitz.open(str(path))
+            engine = _get_rapidocr_engine() if _has_rapidocr() else None
 
-        if not _has_rapidocr():
-            logger.warning("rapidocr not installed; cannot OCR image PDF: %s", path.name)
-            return "", "not-installed"
-
-        try:
-            frames = _rasterise_pages(path)
-            text   = _ocr_rapidocr(frames)
-            logger.debug("OCR via rapidocr (PDF): %s", path.name)
-            return text, "rapidocr"
+            for page_idx, page in enumerate(pdf):
+                page_text = _pymupdf_page_text(page)
+                if len(page_text.strip()) >= MIN_PYMUPDF_CHARS:
+                    # Text layer is usable
+                    ocr_page = _pymupdf_page_structured(page, page_idx)
+                    doc.pages.append(ocr_page)
+                elif engine is not None:
+                    # Rasterise this page and run RapidOCR
+                    pix = page.get_pixmap(dpi=RASTERISE_DPI, alpha=False)
+                    import numpy as np
+                    from PIL import Image
+                    img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+                    arr = np.array(img)
+                    result, _ = engine(arr)
+                    ocr_page = _rapidocr_page_structured(
+                        result, page_idx, pix.width, pix.height)
+                    doc.pages.append(ocr_page)
+                else:
+                    doc.pages.append(OCRPage(
+                        page_index=page_idx,
+                        width=float(page.rect.width),
+                        height=float(page.rect.height),
+                        method="empty",
+                    ))
+            pdf.close()
         except Exception as e:
-            logger.error("rapidocr PDF failed: %s", e)
-            return "", f"error: {e}"
+            logger.error("PDF structured extraction failed: %s", e)
 
     elif suffix in (".tif", ".tiff"):
         if not _has_rapidocr():
             logger.warning("rapidocr not installed; cannot OCR TIF: %s", path.name)
-            return "", "not-installed"
-
+            return doc
         try:
+            engine = _get_rapidocr_engine()
             frames = _rasterise_tif(path)
-            text   = _ocr_rapidocr(frames)
-            logger.debug("OCR via rapidocr (TIF): %s", path.name)
-            return text, "rapidocr"
+            for page_idx, (arr, w, h) in enumerate(frames):
+                result, _ = engine(arr)
+                ocr_page = _rapidocr_page_structured(result, page_idx, w, h)
+                doc.pages.append(ocr_page)
         except Exception as e:
-            logger.error("rapidocr TIF failed: %s", e)
-            return "", f"error: {e}"
+            logger.error("TIF structured extraction failed: %s", e)
 
-    return "", "unsupported"
+    return doc
 
+
+# ---------------------------------------------------------------------------
+# Backward-compatible plain-text API
+# ---------------------------------------------------------------------------
+
+def extract_text(path: Path) -> tuple[str, str]:
+    """Return (text, method).  Backward-compatible entry point.
+
+    method: 'pymupdf' | 'rapidocr' | 'mixed' | 'not-installed' |
+            'error:<msg>' | 'unsupported'
+    """
+    suffix = path.suffix.lower()
+
+    if suffix not in (".pdf", ".tif", ".tiff"):
+        return "", "unsupported"
+
+    if suffix in (".tif", ".tiff") and not _has_rapidocr():
+        return "", "not-installed"
+
+    try:
+        doc = extract_structured(path)
+        text = doc.text
+        method = doc.method
+        if not text.strip() and not _has_rapidocr():
+            return "", "not-installed"
+        return text, method
+    except Exception as e:
+        logger.error("extract_text failed: %s", e)
+        return "", f"error:{e}"
+
+
+# ---------------------------------------------------------------------------
+# Settings status
+# ---------------------------------------------------------------------------
 
 def ocr_engine_status() -> dict:
     """Return {'installed': bool, 'label': str} for display in Settings."""
