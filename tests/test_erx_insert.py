@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,7 +16,7 @@ class FakeCursor:
             self._result = self.db.schema_rows
         else:
             self.db.inserts.append((sql, list(params or [])))
-            self._result = [(4242,)]
+            self._result = [(2505,)]
 
     def fetchall(self):
         return self._result
@@ -43,15 +44,19 @@ class FakeDB:
         yield Conn()
 
 
-def _schema(xid=("int", None, 1), note_len=100, sig_len=60):
-    rows = [
-        ("XID", *xid),
+def _winrx_schema(sig_len=1000):
+    """The pharmacy's real ERX layout (column, type, max length, identity)."""
+    return [
+        ("XNUM", "varchar", 20, 0), ("XBR", "nvarchar", 3, 0), ("XID", "varchar", 7, 0),
+        ("XQTY", "varchar", 10, 0), ("XDRUG", "varchar", 100, 0), ("XSIG", "nvarchar", sig_len, 0),
+        ("XDRSURNAME", "varchar", 20, 0), ("XDRGIVEN", "varchar", 12, 0),
+        ("XSTATUS", "nvarchar", 1, 0), ("XPHN", "varchar", 15, 0),
         ("XSURNAME", "varchar", 30, 0), ("XGIVEN", "varchar", 30, 0),
-        ("XDRUG", "varchar", 60, 0), ("XSIG", "varchar", sig_len, 0),
-        ("XQTY", "varchar", 10, 0), ("XUSERNOTE", "varchar", note_len, 0),
-        ("XSOURCE", "varchar", 10, 0), ("XSTATUS", "char", 1, 0),
+        ("XNOTE", "text", 2147483647, 0), ("XKEY", "int", None, 1),
+        ("XREFILLS", "nvarchar", 3, 0), ("XUSERNOTE", "varchar", 40, 0),
+        ("XSOURCE", "varchar", 10, 0),
+        ("XAssignToERxUser", "varchar", 3, 0), ("XASSIGNEDUSER", "varchar", 3, 0),
     ]
-    return rows
 
 
 @pytest.fixture
@@ -64,49 +69,74 @@ def fake(monkeypatch):
     return install
 
 
-FIELDS = {"patient_surname": "LAW", "patient_given": "BEATRICE", "drug_name": "AMOXICILLIN 500MG",
-          "sig": "1 CAP TID X 10 DAYS", "qty": "30", "note": "Fax OCR via text-layer: fax.pdf"}
+CONFIG = SimpleNamespace(erx_assign_user="db", erx_branch="A")
+FIELDS = {"patient_surname": "LAW", "patient_given": "BEATRICE", "patient_phn": "9876543210",
+          "drug_name": "ASA 81 MG", "sig": "1 TAB DAILY", "qty": "90", "refills": "3",
+          "dr_name": "Dr. Jane Q Smith", "dr_number": "12345", "note": "Fax OCR via text-layer"}
 
 
-def test_identity_xid_uses_output_and_sends_no_xid(fake):
-    db = fake(_schema())
-    xid, err = erx.insert_fax_erx(object(), FIELDS)
-    assert err is None and xid == "4242"
+def _row(db):
     sql, params = db.inserts[0]
-    assert "OUTPUT INSERTED.XID VALUES" in sql and "XID," not in sql.split("(")[1]
+    cols = [c.strip(" []") for c in sql.split("(")[1].split(")")[0].split(",")]
+    return sql, dict(zip(cols, params))
+
+
+def test_insert_matches_winrx_own_faxed_erx(fake):
+    db = fake(_winrx_schema())
+    key, err = erx.insert_fax_erx(CONFIG, FIELDS)
+    assert err is None and key == "2505"
+    sql, row = _row(db)
+    assert "OUTPUT INSERTED.[XKEY]" in sql
+    assert row["XID"] == "FAX" and row["XSTATUS"] == "F" and row["XBR"] == "A"
+    assert row["XAssignToERxUser"] == "DB" and row["XASSIGNEDUSER"] == "DB"
+    assert "XSOURCE" not in row and "XNUM" not in row
+    assert row["XDRUG"] == row["XNOTE"] == "ASA 81 MG"
+    assert row["XREFILLS"] == "3"
+    assert row["XDRSURNAME"] == "Smith" and row["XDRGIVEN"] == "Jane Q"
+    assert "licence #12345" in row["XUSERNOTE"]
+
+
+def test_missing_user_setting_blocks_insert(fake):
+    db = fake(_winrx_schema())
+    key, err = erx.insert_fax_erx(SimpleNamespace(erx_assign_user="", erx_branch="A"), FIELDS)
+    assert key is None and "Settings → OCR" in err
+    assert db.inserts == []
 
 
 def test_long_sig_is_blocked_with_clear_message(fake):
-    db = fake(_schema(sig_len=10))
-    xid, err = erx.insert_fax_erx(object(), FIELDS)
-    assert xid is None
-    assert "Sig / directions: 19 characters, WinRx allows 10" in err
+    db = fake(_winrx_schema(sig_len=5))
+    key, err = erx.insert_fax_erx(CONFIG, FIELDS)
+    assert key is None
+    assert "Sig / directions: 11 characters, WinRx allows 5" in err
     assert db.inserts == []
 
 
 def test_long_note_is_shortened_not_blocked(fake):
-    db = fake(_schema(note_len=12))
-    xid, err = erx.insert_fax_erx(object(), FIELDS)
+    db = fake(_winrx_schema())
+    fields = dict(FIELDS, note="x" * 200)
+    key, err = erx.insert_fax_erx(CONFIG, fields)
     assert err is None
-    sql, params = db.inserts[0]
-    assert "Fax OCR via " in params and all(len(p) <= 60 for p in params if isinstance(p, str))
+    assert len(_row(db)[1]["XUSERNOTE"]) == 40
 
 
-def test_short_text_xid_fits_column(fake):
-    db = fake(_schema(xid=("varchar", 20, 0)))
-    xid, err = erx.insert_fax_erx(object(), FIELDS)
-    assert err is None and len(xid) == 20
-    assert db.inserts[0][1][0] == xid
-
-
-def test_numeric_xid_without_identity_takes_next_number(fake):
-    db = fake(_schema(xid=("int", None, 0)))
-    xid, err = erx.insert_fax_erx(object(), FIELDS)
-    assert err is None and xid == "4242"
-    assert "SELECT ISNULL(MAX(XID), 0) + 1" in db.inserts[0][0]
+def test_long_prescriber_given_name_is_reported_not_cut(fake):
+    db = fake(_winrx_schema())
+    fields = dict(FIELDS, dr_name="Alexandrina Victoria Smith")
+    key, err = erx.insert_fax_erx(CONFIG, fields)
+    assert key is None and "Prescriber given name: 20 characters, WinRx allows 12" in err
 
 
 def test_unreadable_schema_reports_connection_problem(fake):
     fake([])
-    xid, err = erx.insert_fax_erx(object(), FIELDS)
-    assert xid is None and "SQL Server connection" in err
+    key, err = erx.insert_fax_erx(CONFIG, FIELDS)
+    assert key is None and "SQL Server connection" in err
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("Dr. Jane Q Smith", ("Smith", "Jane Q")),
+    ("SMITH, JANE", ("SMITH", "JANE")),
+    ("Dr Smith", ("Smith", "")),
+    ("", ("", "")),
+])
+def test_split_prescriber(name, expected):
+    assert erx.split_prescriber(name) == expected

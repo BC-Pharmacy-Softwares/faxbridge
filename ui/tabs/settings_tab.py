@@ -138,6 +138,7 @@ class SettingsTab(ctk.CTkFrame):
 
         self._page = self._scroll_page("OCR")
         self._section_ocr()
+        self._section_erx()
         self._section_training()
 
     def _scroll_page(self, name: str) -> ctk.CTkScrollableFrame:
@@ -354,6 +355,18 @@ class SettingsTab(ctk.CTkFrame):
                                padx=10, pady=(0, 6), sticky="ew")
             self._ocr_log.grid_remove()  # hidden initially
 
+
+    def _section_erx(self) -> None:
+        self._header("eRx IN WINRX")
+        f = self._card()
+        self._field(f, "Assign eRx to user", "erx_assign_user", "DB", row=0)
+        self._field(f, "Branch code", "erx_branch", "A", row=1)
+        ctk.CTkLabel(
+            f,
+            text="The WinRx user code (up to 3 letters, e.g. DB) that faxed eRx are assigned to. "
+                 "Only the code is needed, never a password.",
+            font=("", 10), text_color="gray", anchor="w",
+        ).grid(row=2, column=0, columnspan=3, padx=10, pady=(0, 10), sticky="w")
 
     def _install_ocr_engine(self) -> None:
         """pip-install rapidocr-onnxruntime in a background thread, stream output to log."""

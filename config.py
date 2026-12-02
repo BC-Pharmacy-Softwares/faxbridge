@@ -49,6 +49,8 @@ class Config:
     # OCR / eRx
     ocr_enabled: bool = True
     ocr_auto_trigger: bool = False   # auto-run OCR + open eRx dialog on every incoming fax
+    erx_assign_user: str = "DB"     # WinRx user code (3 letters) that faxed eRx are assigned to
+    erx_branch: str = "A"            # WinRx branch code written on faxed eRx
 
 
     # VoIP (SIP + T.30 over G.711 RTP — requires pyVoIP + SpanDSP)
