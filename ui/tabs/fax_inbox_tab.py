@@ -12,6 +12,7 @@ import customtkinter as ctk
 from tkinter import messagebox
 
 from inbound.winrx_files import resolve_fax_path, sender_label
+from ui.zoom import next_zoom
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +56,7 @@ class FaxInboxTab(ctk.CTkFrame):
         self._selected_id: Optional[int] = None
         self._page_index: int = 0
         self._doc = None                     # fitz.Document or None
+        self._zoom: Optional[int] = None     # None = fit whole page, else percent
         self._row_widgets: dict[int, ctk.CTkFrame] = {}  # id → row frame
         self._build()
         self.after(300, self.refresh)        # initial load
@@ -155,6 +157,21 @@ class FaxInboxTab(ctk.CTkFrame):
         )
         self._next_btn.pack(side="left", padx=(2, 8))
 
+        zoom_btn = dict(width=28, height=28, font=("Segoe UI", 13),
+                        fg_color="transparent", text_color=("gray30", "gray70"),
+                        hover_color=("gray80", "gray30"))
+        ctk.CTkButton(vtb, text="−", command=self._zoom_out, **zoom_btn).pack(side="left")
+        self._zoom_lbl = ctk.CTkLabel(vtb, text="Fit", width=44, font=("Segoe UI", 11),
+                                      text_color=("gray30", "gray70"))
+        self._zoom_lbl.pack(side="left")
+        ctk.CTkButton(vtb, text="+", command=self._zoom_in, **zoom_btn).pack(side="left")
+        ctk.CTkButton(
+            vtb, text="Fit", width=40, height=26, font=("Segoe UI", 11),
+            fg_color="transparent", border_width=1, border_color=("gray70", "gray50"),
+            text_color=("gray30", "gray70"), hover_color=("gray88", "gray25"),
+            corner_radius=6, command=self._zoom_fit,
+        ).pack(side="left", padx=(4, 8))
+
         self._open_ext_btn = ctk.CTkButton(
             vtb, text="Open in viewer ↗", width=130, height=28,
             font=("Segoe UI", 11),
@@ -180,12 +197,26 @@ class FaxInboxTab(ctk.CTkFrame):
         )
         self._viewer_info.pack(side="left", padx=8)
 
-        # Canvas for PDF page rendering
+        # Canvas for PDF page rendering, scrollable when zoomed in
         import tkinter as tk
+        canvas_box = ctk.CTkFrame(viewer_frame, fg_color="transparent", corner_radius=0)
+        canvas_box.pack(fill="both", expand=True)
+        canvas_box.grid_rowconfigure(0, weight=1)
+        canvas_box.grid_columnconfigure(0, weight=1)
         self._canvas = tk.Canvas(
-            viewer_frame, bg="#2b2b2b", highlightthickness=0, cursor="hand2")
-        self._canvas.pack(fill="both", expand=True)
+            canvas_box, bg="#2b2b2b", highlightthickness=0, cursor="fleur")
+        self._canvas.grid(row=0, column=0, sticky="nsew")
+        vbar = ctk.CTkScrollbar(canvas_box, orientation="vertical", command=self._canvas.yview)
+        vbar.grid(row=0, column=1, sticky="ns")
+        hbar = ctk.CTkScrollbar(canvas_box, orientation="horizontal", command=self._canvas.xview)
+        hbar.grid(row=1, column=0, sticky="ew")
+        self._canvas.configure(yscrollcommand=vbar.set, xscrollcommand=hbar.set)
         self._canvas.bind("<Configure>", lambda e: self._redraw())
+        self._canvas.bind("<MouseWheel>", self._on_wheel)
+        self._canvas.bind("<Shift-MouseWheel>", lambda e: self._on_wheel(e, horizontal=True))
+        self._canvas.bind("<Control-MouseWheel>", self._on_ctrl_wheel)
+        self._canvas.bind("<ButtonPress-1>", lambda e: self._canvas.scan_mark(e.x, e.y))
+        self._canvas.bind("<B1-Motion>", lambda e: self._canvas.scan_dragto(e.x, e.y, gain=1))
         self._canvas_img = None   # keep reference to avoid GC
 
     # ── Public API ────────────────────────────────────────────────────────────
@@ -303,6 +334,7 @@ class FaxInboxTab(ctk.CTkFrame):
     def _load_document(self, row: dict) -> None:
         self._doc = None
         self._page_index = 0
+        self._zoom = None
         filename = str(row.get("FILENAME") or "")
 
         if not filename:
@@ -333,10 +365,50 @@ class FaxInboxTab(ctk.CTkFrame):
         self._canvas.delete("all")
         w = self._canvas.winfo_width() or 400
         h = self._canvas.winfo_height() or 500
+        self._canvas.configure(scrollregion=(0, 0, w, h))
+        self._canvas.xview_moveto(0)
+        self._canvas.yview_moveto(0)
         self._canvas.create_text(w // 2, h // 2, text=msg,
                                   fill="gray50", font=("Segoe UI", 11),
                                   justify="center")
         self._page_lbl.configure(text="—")
+
+    # ── Zoom ──────────────────────────────────────────────────────────────────
+
+    def _zoom_in(self) -> None:
+        if self._doc:
+            self._zoom = next_zoom(self._current_percent(), +1)
+            self._redraw()
+
+    def _zoom_out(self) -> None:
+        if self._doc:
+            self._zoom = next_zoom(self._current_percent(), -1)
+            self._redraw()
+
+    def _zoom_fit(self) -> None:
+        if self._doc:
+            self._zoom = None
+            self._redraw()
+
+    def _current_percent(self) -> float:
+        return self._scale_for_page(self._doc[self._page_index]) * 72 / 96 * 100
+
+    def _scale_for_page(self, page) -> float:
+        if self._zoom is None:
+            w = max(self._canvas.winfo_width(), 100)
+            h = max(self._canvas.winfo_height(), 100)
+            return min(w / page.rect.width, h / page.rect.height)
+        return self._zoom / 100 * 96 / 72
+
+    def _on_wheel(self, event, horizontal: bool = False) -> None:
+        steps = -1 if event.delta > 0 else 1
+        if horizontal:
+            self._canvas.xview_scroll(steps * 3, "units")
+        else:
+            self._canvas.yview_scroll(steps * 3, "units")
+
+    def _on_ctrl_wheel(self, event) -> None:
+        self._zoom_in() if event.delta > 0 else self._zoom_out()
 
     # ── PDF page rendering ────────────────────────────────────────────────────
 
@@ -349,19 +421,21 @@ class FaxInboxTab(ctk.CTkFrame):
         h = max(self._canvas.winfo_height(), 100)
 
         page = self._doc[self._page_index]
-        # Scale to fit canvas width
-        scale = w / page.rect.width
+        scale = self._scale_for_page(page)
         mat = __import__("fitz").Matrix(scale, scale)
         pix = page.get_pixmap(matrix=mat, alpha=False)
 
-        # Convert to Tk PhotoImage
         from PIL import Image, ImageTk
         img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
         self._canvas_img = ImageTk.PhotoImage(img)
 
-        # Centre vertically
+        # Centre the page when it is smaller than the panel; scroll when larger
+        x = max(0, (w - pix.width) // 2)
         y = max(0, (h - pix.height) // 2)
-        self._canvas.create_image(0, y, anchor="nw", image=self._canvas_img)
+        self._canvas.create_image(x, y, anchor="nw", image=self._canvas_img)
+        self._canvas.configure(scrollregion=(0, 0, max(w, pix.width), max(h, pix.height)))
+        self._zoom_lbl.configure(
+            text="Fit" if self._zoom is None else f"{self._zoom}%")
 
         total = self._doc.page_count
         self._page_lbl.configure(
@@ -376,11 +450,13 @@ class FaxInboxTab(ctk.CTkFrame):
         if self._doc and self._page_index > 0:
             self._page_index -= 1
             self._redraw()
+            self._canvas.yview_moveto(0)
 
     def _next_page(self) -> None:
         if self._doc and self._page_index < self._doc.page_count - 1:
             self._page_index += 1
             self._redraw()
+            self._canvas.yview_moveto(0)
 
     def _open_external(self) -> None:
         row = next((r for r in self._rows if r.get("ID") == self._selected_id), None)
