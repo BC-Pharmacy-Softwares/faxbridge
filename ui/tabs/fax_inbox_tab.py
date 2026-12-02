@@ -31,6 +31,7 @@ def _fmt_date(raw: str) -> str:
     """Normalise WinRx EntryDate varchar to a readable string."""
     raw = (raw or "").strip()
     for fmt in ("%Y-%m-%d %H:%M:%S", "%m/%d/%Y %H:%M:%S",
+                "%d-%b-%Y %H:%M:%S", "%d-%b-%Y %H:%M",
                 "%Y-%m-%d", "%m/%d/%Y"):
         try:
             return datetime.strptime(raw, fmt).strftime("%Y-%m-%d  %H:%M")

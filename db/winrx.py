@@ -87,6 +87,7 @@ def patch_null_string_columns(config) -> int:
             if "name"          in cols: sets.append("NAME          = ISNULL(NAME,          '')")
             if "faxnum"        in cols: sets.append("FAXNUM        = ISNULL(FAXNUM,        '')")
             if "note"          in cols: sets.append("Note          = ISNULL(Note,          '')")
+            if "pages"         in cols: sets.append("PAGES         = ISNULL(PAGES,         0)")
 
             if not sets:
                 return 0
