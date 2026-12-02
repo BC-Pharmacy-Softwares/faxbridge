@@ -107,7 +107,7 @@ def insert_fax_erx(config, fields: dict) -> tuple[Optional[str], Optional[str]]:
     user = (getattr(config, "erx_assign_user", "") or "").strip().upper()
     branch = (getattr(config, "erx_branch", "") or "").strip()
     if not user:
-        return None, ("Set the WinRx user to assign eRx to in Settings → OCR "
+        return None, ("Set the WinRx user to assign eRx to in Settings → WinRx Database "
                       "(for example DB), then try again.")
 
     schema = _erx_schema(config)

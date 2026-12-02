@@ -99,7 +99,7 @@ def test_insert_matches_winrx_own_faxed_erx(fake):
 def test_missing_user_setting_blocks_insert(fake):
     db = fake(_winrx_schema())
     key, err = erx.insert_fax_erx(SimpleNamespace(erx_assign_user="", erx_branch="A"), FIELDS)
-    assert key is None and "Settings → OCR" in err
+    assert key is None and "Settings → WinRx Database" in err
     assert db.inserts == []
 
 

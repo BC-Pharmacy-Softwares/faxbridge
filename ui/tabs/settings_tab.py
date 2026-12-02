@@ -135,10 +135,10 @@ class SettingsTab(ctk.CTkFrame):
 
         self._page = self._scroll_page("WinRx Database")
         self._section_winrx()
+        self._section_erx()
 
         self._page = self._scroll_page("OCR")
         self._section_ocr()
-        self._section_erx()
         self._section_training()
 
     def _scroll_page(self, name: str) -> ctk.CTkScrollableFrame:
