@@ -32,6 +32,10 @@ jobs:
           pip install -r requirements.txt
           pip install rapidocr-onnxruntime
           pip install pyinstaller
+          pip install pytest
+
+      - name: Run safety tests
+        run: python -m pytest tests/ -v
 
       - name: Set up MSYS2 with SpanDSP
         uses: msys2/setup-msys2@v2
