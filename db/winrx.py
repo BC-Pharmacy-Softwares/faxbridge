@@ -59,6 +59,54 @@ def _conn(config):
     return pyodbc.connect(cs, timeout=5)
 
 
+# ── Startup patch ────────────────────────────────────────────────────────────
+
+def patch_null_string_columns(config) -> int:
+    """Patch existing WINMAIL_RECEIVED rows that have NULL string columns.
+
+    WinRx casts every string column directly to String without a DBNull guard,
+    so any NULL inserted by an older FaxBridge causes an unhandled exception in
+    DisplayInbox().  This runs once at startup and is a no-op when nothing needs
+    fixing.  Returns the number of rows updated.
+    """
+    if not HAS_PYODBC:
+        return 0
+    try:
+        with _conn(config) as cn:
+            cur = cn.cursor()
+            # Only touch columns that actually exist in this installation's table
+            cur.execute("SELECT TOP 0 * FROM dbo.WINMAIL_RECEIVED")
+            cols = {d[0].lower() for d in cur.description}
+
+            sets = []
+            if "guid"          in cols: sets.append("Guid          = ISNULL(Guid,          CAST(NEWID() AS varchar(36)))")
+            if "srfaxid"       in cols: sets.append("SRFaxID       = ISNULL(SRFaxID,       '')")
+            if "srfaxfilename" in cols: sets.append("SRFaxFileName = ISNULL(SRFaxFileName, '')")
+            if "faxphn"        in cols: sets.append("FaxPHN        = ISNULL(FaxPHN,        '')")
+            if "message"       in cols: sets.append("Message       = ISNULL(Message,       '')")
+            if "name"          in cols: sets.append("NAME          = ISNULL(NAME,          '')")
+            if "faxnum"        in cols: sets.append("FAXNUM        = ISNULL(FAXNUM,        '')")
+            if "note"          in cols: sets.append("Note          = ISNULL(Note,          '')")
+
+            if not sets:
+                return 0
+
+            where_parts = [s.split("=")[0].strip() + " IS NULL" for s in sets]
+            sql = (
+                f"UPDATE dbo.WINMAIL_RECEIVED SET {', '.join(sets)} "
+                f"WHERE {' OR '.join(where_parts)}"
+            )
+            cur.execute(sql)
+            rows = cur.rowcount
+            cn.commit()
+            if rows:
+                logger.info("patch_null_string_columns: fixed %d row(s) in WINMAIL_RECEIVED", rows)
+            return rows
+    except Exception as e:
+        logger.warning("patch_null_string_columns: %s", e)
+        return 0
+
+
 # ── Inbound inbox ─────────────────────────────────────────────────────────────
 
 def get_received_faxes(config, limit: int = 200) -> list[dict]:

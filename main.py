@@ -61,6 +61,14 @@ def main() -> None:
     from config import Config
     config = Config.load()
 
+    # Patch any existing WINMAIL_RECEIVED rows that have NULL string columns —
+    # WinRx v10 crashes in DisplayInbox() on DBNull → String casts.
+    try:
+        from db.winrx import patch_null_string_columns
+        patch_null_string_columns(config)
+    except Exception as _e:
+        logger.warning("Startup NULL patch skipped: %s", _e)
+
     from ui.app import FaxBridgeApp
     from ui.tray import TrayIcon
 
