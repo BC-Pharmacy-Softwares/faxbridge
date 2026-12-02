@@ -24,6 +24,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
+from db.winrx import IN_PROGRESS
+
 logger = logging.getLogger(__name__)
 
 DOC_EXTENSIONS = {".pdf", ".tif", ".tiff", ".PDF", ".TIF", ".TIFF"}
@@ -127,9 +129,7 @@ def _move(path: Path, subfolder: Path) -> Path:
     subfolder.mkdir(parents=True, exist_ok=True)
     dest = subfolder / path.name
     try:
-        if dest.exists():
-            dest.unlink()
-        path.rename(dest)
+        path.replace(dest)
         return dest
     except Exception as e:
         logger.warning("Could not move %s → %s: %s", path, dest, e)
@@ -157,18 +157,23 @@ class WinRxMonitor:
         confirm_cb: Optional[Callable] = None,
         interval: int = 20,
         on_progress: Optional[Callable[[FaxJob, str, str], None]] = None,
+        on_log_changed: Optional[Callable[[], None]] = None,
     ):
         self.folder = Path(folder)
         self.config = config
         self.on_sent = on_sent
         self.on_failed = on_failed
         self.on_progress = on_progress
+        self.on_log_changed = on_log_changed
+        self._log_changed = False
         self.confirm_cb = confirm_cb
         self.interval = interval
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
         # xml stem → (FaxJob, windows job id, tiff path, last reported state)
         self._pending: dict[str, list] = {}
+        self._folder_status: dict[str, tuple[Path, int, str]] = {}
+        self._synced_status: dict[str, tuple[Path, int, str]] = {}
 
     @property
     def in_progress_dir(self) -> Path:
@@ -197,9 +202,10 @@ class WinRxMonitor:
         logger.info("Retry requested for %s", job.xml_path.name)
 
     def _loop(self) -> None:
-        self._load_pending()
         while not self._stop_event.is_set():
             try:
+                self._load_pending()
+                self.load_history()
                 self._scan()
             except Exception as e:
                 logger.error("WinRx scan error: %s", e)
@@ -207,6 +213,9 @@ class WinRxMonitor:
                 self._check_pending()
             except Exception as e:
                 logger.error("WinRx pending-job check error: %s", e)
+            if self._log_changed and self.on_log_changed:
+                self._log_changed = False
+                self.on_log_changed()
             self._stop_event.wait(self.interval)
 
     # ── Windows Fax jobs still in progress ───────────────────────────────────
@@ -218,7 +227,10 @@ class WinRxMonitor:
         for note in self.in_progress_dir.glob("*.job"):
             try:
                 info = json.loads(note.read_text(encoding="utf-8"))
-                job = parse_job(self.in_progress_dir / info["xml"])
+                xml_path = self.in_progress_dir / info["xml"]
+                if xml_path.stem in self._pending or not xml_path.is_file():
+                    continue
+                job = parse_job(xml_path)
                 job.fax_num = info.get("fax_num", job.fax_num)
                 if info.get("doc"):
                     job.doc_path = self.in_progress_dir / info["doc"]
@@ -231,41 +243,59 @@ class WinRxMonitor:
                 logger.warning("Could not resume %s: %s", note.name, e)
 
     def load_history(self) -> None:
-        """Populate the UI with historical jobs from Sent/ and Failed/ subfolders.
-
-        Meant to be called once from a daemon thread right after start(), so the
-        UI shows prior-session results without blocking the main thread.
-        Sent/ uses daily date-stamped subdirs: Sent/YYYY-MM-DD/*.xml
-        Failed/ is flat: Failed/*.xml
-        """
-        sent_dir = self.folder / "Sent"
-        if sent_dir.exists():
-            xml_files = sorted(sent_dir.glob("*/*.xml"),
-                               key=lambda p: p.stat().st_mtime)
-            for xml_path in xml_files:
+        """Reconcile job folder states with the outgoing tab and WinRx send log."""
+        jobs = {}
+        queued = {path.stem for path in self.folder.glob("*.xml")}
+        locations = (
+            (self.folder / "Failed", "*.xml", "Failed"),
+            (self.folder / "Sent", "*.xml", "Sent"),
+            (self.folder / "Sent", "*/*.xml", "Sent"),
+            (self.in_progress_dir, "*.xml", IN_PROGRESS),
+        )
+        for folder, pattern, status in locations:
+            for path in folder.glob(pattern):
+                if path.stem in queued:
+                    continue
                 try:
-                    job = parse_job(xml_path)
-                    if self.on_sent:
+                    mtime = path.stat().st_mtime_ns
+                except FileNotFoundError:
+                    continue
+                previous = jobs.get(path.stem)
+                if status == IN_PROGRESS or previous is None or mtime >= previous[1]:
+                    jobs[path.stem] = (path, mtime, status)
+
+        for stem, entry in sorted(jobs.items(), key=lambda item: item[1][1]):
+            path, _, status = entry
+            show = self._folder_status.get(stem) != entry
+            sync = self._synced_status.get(stem) != entry
+            # Historical filenames without a Send ID cannot be matched safely.
+            sync = sync and bool(send_id_from_filename(path.name))
+            if not show and not sync:
+                continue
+            try:
+                tracked = status == IN_PROGRESS and stem in self._pending
+                job = self._pending[stem][0] if tracked else parse_job(path)
+                if show:
+                    if status == "Sent" and self.on_sent:
                         self.on_sent(job)
-                    if time.time() - xml_path.stat().st_mtime < 3 * 86400:
-                        self._update_winrx_status(xml_path, "Sent", "Delivered",
-                                                  doc_path=job.doc_path, fax_num=job.fax_num)
-                except Exception as e:
-                    logger.warning("load_history: could not load sent job %s: %s",
-                                   xml_path.name, e)
-
-        failed_dir = self.folder / "Failed"
-        if failed_dir.exists():
-            xml_files = sorted(failed_dir.glob("*.xml"),
-                               key=lambda p: p.stat().st_mtime)
-            for xml_path in xml_files:
-                try:
-                    job = parse_job(xml_path)
-                    if self.on_failed:
+                    elif status == "Failed" and self.on_failed:
                         self.on_failed(job, "")
-                except Exception as e:
-                    logger.warning("load_history: could not load failed job %s: %s",
-                                   xml_path.name, e)
+                    elif status == IN_PROGRESS and not tracked and self.on_progress:
+                        self.on_progress(job, "Sending", "")
+                    self._folder_status[stem] = entry
+                if sync and self._update_winrx_status(
+                    path, status, doc_path=job.doc_path, fax_num=job.fax_num, exact_id=True,
+                ):
+                    self._synced_status[stem] = entry
+            except Exception as e:
+                logger.warning("Could not reconcile outgoing job %s: %s", path.name, e)
+
+    def _publish_move(self, job: FaxJob, status: str, detail: str = "") -> None:
+        path = job.xml_path
+        entry = (path, path.stat().st_mtime_ns, status)
+        self._folder_status[path.stem] = entry
+        if self._update_winrx_status(path, status, detail, job.doc_path, job.fax_num):
+            self._synced_status[path.stem] = entry
 
     def _track(self, job: FaxJob, win_job_id: str, tiff: str) -> None:
         _move_job(job, self.in_progress_dir)
@@ -284,6 +314,9 @@ class WinRxMonitor:
         from outbound.modem import check_job, SENT, FAILED
         for stem, entry in list(self._pending.items()):
             job, win_job_id, tiff, last_state = entry
+            if not job.xml_path.is_file():
+                del self._pending[stem]
+                continue
             try:
                 state, detail = check_job(win_job_id, to_fax=job.fax_num)
             except Exception as e:
@@ -309,21 +342,20 @@ class WinRxMonitor:
             xml_path = job.xml_path
             if state == SENT:
                 logger.info("%s: sent — %s", xml_path.name, detail)
-                self._finish_sent(job, xml_path)
+                self._finish_sent(job)
             else:
                 logger.error("%s: failed — %s", xml_path.name, detail)
-                self._finish_failed(job, xml_path, detail)
+                self._finish_failed(job, detail)
 
-    def _finish_sent(self, job: FaxJob, xml_path: Path) -> None:
+    def _finish_sent(self, job: FaxJob) -> None:
         _move_job(job, self.folder / "Sent" / datetime.now().strftime("%Y-%m-%d"))
-        self._update_winrx_status(xml_path, "Sent", doc_path=job.doc_path, fax_num=job.fax_num)
+        self._publish_move(job, "Sent")
         if self.on_sent:
             self.on_sent(job)
 
-    def _finish_failed(self, job: FaxJob, xml_path: Path, error: str) -> None:
+    def _finish_failed(self, job: FaxJob, error: str) -> None:
         _move_job(job, self.folder / "Failed")
-        self._update_winrx_status(xml_path, "Failed", error,
-                                   doc_path=job.doc_path, fax_num=job.fax_num)
+        self._publish_move(job, "Failed", error)
         if self.on_failed:
             self.on_failed(job, error)
 
@@ -362,27 +394,33 @@ class WinRxMonitor:
             queued = self._send(job)
         except Exception as e:
             logger.error("Failed to send %s: %s", xml_path.name, e)
-            self._finish_failed(job, xml_path, str(e))
+            self._finish_failed(job, str(e))
             return
 
         if queued:
             win_job_id, tiff = queued
             self._track(job, win_job_id, tiff)
+            self._publish_move(job, IN_PROGRESS)
             if self.on_progress:
                 self.on_progress(job, "Sending", f"Queued in Windows Fax (job {win_job_id})")
         else:
-            self._finish_sent(job, xml_path)
+            self._finish_sent(job)
 
     def _update_winrx_status(self, xml_path: Path, status: str,
                               note: str = "", doc_path: Optional[Path] = None,
-                              fax_num: str = "") -> None:
+                              fax_num: str = "", exact_id: bool = False) -> bool:
         try:
             from db.winrx import update_send_status
             stems = [s for s in (doc_path.stem if doc_path else "", xml_path.stem) if s]
-            update_send_status(self.config, send_id_from_filename(xml_path.name), status, note,
-                               fax_num=fax_num, stems=tuple(dict.fromkeys(stems)))
+            synced = update_send_status(
+                self.config, send_id_from_filename(xml_path.name), status, note,
+                fax_num=fax_num, stems=tuple(dict.fromkeys(stems)), exact_id=exact_id,
+            )
+            self._log_changed |= synced
+            return synced
         except Exception as e:
             logger.warning("Could not update WinRx send status: %s", e)
+            return False
 
     def _send(self, job: FaxJob) -> Optional[tuple[str, str]]:
         """Send the job. Returns (windows_job_id, tiff_path) when Windows Fax is still

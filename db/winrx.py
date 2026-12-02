@@ -393,17 +393,17 @@ def _same_fax(a, b) -> bool:
 
 
 def update_send_status(config, send_id: str, status: str, note: str = "",
-                       fax_num: str = "", stems: tuple = ()) -> bool:
+                       fax_num: str = "", stems: tuple = (), *, exact_id: bool = False) -> bool:
     """Set WinRx's status for one fax in WINMAIL_SENDLOG (e.g. 'Sent' or 'Failed').
 
     The row is found by Send ID (the number WinRx puts in the job file name,
     e.g. 1136faxfile.xml → 1136). If that isn't available, the newest
     'Send in Progress' row with the same file name or fax number is used.
-    A row is only changed while it still says 'Send in Progress' (or says 'Failed' and the
-    job is now confirmed 'Sent', which corrects a wrong failure) and, when
-    both are known, its fax number matches — so other rows are never touched.
+    Folder reconciliation uses exact_id to require a Send ID match.
+    A failed row can return to Send in Progress for a retry matched by ID,
+    or become Sent after delivery. Known fax numbers must match.
 
-    Returns True if a row was updated.
+    Returns True if the matching row already has the requested status or was updated.
     """
     if not HAS_PYODBC:
         return False
@@ -427,7 +427,8 @@ def update_send_status(config, send_id: str, status: str, note: str = "",
             if sid and s["send_id"]:
                 cur.execute(f"{select} WHERE [{s['send_id']}] = ?", int(sid))
                 row, how = cur.fetchone(), f"Send ID {sid}"
-            if row is None and s["file"]:
+            matched_id = row is not None
+            if row is None and not exact_id and s["file"]:
                 for stem in [x for x in stems if x]:
                     cur.execute(f"{select} WHERE {in_progress} AND CAST([{s['file']}] AS NVARCHAR(400)) "
                                 f"LIKE ? ORDER BY [{s['order']}] DESC", f"%{stem}%")
@@ -435,7 +436,7 @@ def update_send_status(config, send_id: str, status: str, note: str = "",
                     if row:
                         how = f"file name '{stem}'"
                         break
-            if row is None and s["fax"] and fax_num:
+            if row is None and not exact_id and s["fax"] and fax_num:
                 cur.execute(f"{select} WHERE {in_progress} ORDER BY [{s['order']}] DESC")
                 row = next((r for r in cur.fetchmany(50) if _same_fax(r[2], fax_num)), None)
                 how = f"fax number {fax_num}"
@@ -446,21 +447,27 @@ def update_send_status(config, send_id: str, status: str, note: str = "",
                 return False
             key, current, row_fax = row
             cur_status = (current or "").strip()
-            correcting = status == "Sent" and cur_status == "Failed"
-            if cur_status != IN_PROGRESS and not correcting:
-                logger.info("update_send_status: %s already shows '%s' — left unchanged", how, current)
-                return False
             if fax_num and row_fax and not _same_fax(row_fax, fax_num):
                 logger.warning("update_send_status: %s has fax %s but the job was sent to %s — "
                                "left unchanged", how, row_fax, fax_num)
+                return False
+
+            if cur_status == status:
+                return True
+            correcting = cur_status == "Failed" and (
+                status == "Sent" or (status == IN_PROGRESS and matched_id)
+            )
+            if cur_status != IN_PROGRESS and not correcting:
+                logger.info("update_send_status: %s already shows '%s'", how, current)
                 return False
 
             sets, params = [f"[{st_col}] = ?"], [status]
             if (note or correcting) and s["note"]:
                 sets.append(f"[{s['note']}] = ?")
                 params.append((note or "")[:200])
-            cur.execute(f"UPDATE dbo.WINMAIL_SENDLOG SET {', '.join(sets)} WHERE [{key_col}] = ?",
-                        params + [key])
+            cur.execute(f"UPDATE dbo.WINMAIL_SENDLOG SET {', '.join(sets)} WHERE [{key_col}] = ? "
+                        f"AND CAST([{st_col}] AS NVARCHAR(200)) = ?",
+                        params + [key, current])
             cn.commit()
             logger.info("WinRx status → '%s' for %s (%s = %s)", status, how, key_col, key)
             return cur.rowcount > 0

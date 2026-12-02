@@ -354,15 +354,11 @@ class FaxBridgeApp(ctk.CTk):
             on_failed=lambda job, err: self.after(0, self.winrx_tab.add_failed, job, err),
             on_progress=lambda job, state, detail: self.after(
                 0, self.winrx_tab.set_job_status, job, state, detail),
+            on_log_changed=lambda: self.after(0, self.send_log_tab.refresh),
         )
         self._winrx_monitor.start()
         self.winrx_tab.set_running(True, folder)
         logger.info("WinRx monitor started on %s", folder)
-        threading.Thread(
-            target=self._winrx_monitor.load_history,
-            daemon=True,
-            name="winrx-history-loader",
-        ).start()
 
     def _retry_winrx_job(self, job) -> None:
         if self._winrx_monitor:
