@@ -245,7 +245,7 @@ class WinRxMonitor:
         for stem, entry in list(self._pending.items()):
             job, win_job_id, tiff, last_state = entry
             try:
-                state, detail = check_job(win_job_id)
+                state, detail = check_job(win_job_id, to_fax=job.fax_num)
             except Exception as e:
                 logger.warning("Status check for %s (Windows job %s) failed: %s",
                                job.xml_path.name, win_job_id, e)

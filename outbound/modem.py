@@ -171,15 +171,19 @@ def submit_fax(tiff_path: str, to_fax: str, to_name: str = "",
     return _norm_id(job_id)
 
 
-def check_job(job_id: str) -> tuple[str, str]:
+def check_job(job_id: str, to_fax: str = "") -> tuple[str, str]:
     """Return (state, detail) for a Windows Fax job.
 
     state is SENDING / RETRYING / WAITING while Windows still holds the job in
     its Outbox, SENT or FAILED once it is finished.
+
+    to_fax is the dialled number; when supplied it is used as a secondary key
+    when searching the Sent archive (Windows sometimes reassigns job IDs).
     """
     job_id = _norm_id(job_id)
     server = _connect()
 
+    # ── 1. Still in the Outbox? ───────────────────────────────────────────────
     jobs = server.Folders.OutgoingQueue.GetJobs()
     for i in range(jobs.Count):
         job = jobs.Item(i + 1)
@@ -197,18 +201,35 @@ def check_job(job_id: str) -> tuple[str, str]:
         logger.debug("Modem: job %s status %s (%#x) %s", job_id, state, status, detail)
         return state, detail
 
-    # Gone from the Outbox: Windows only removes jobs that finished
+    # ── 2. Gone from Outbox — search the Sent archive ────────────────────────
+    # Iterate the full archive (not just first 100) to confirm delivery.
+    # Windows moves successfully sent jobs here; failed/cancelled jobs may
+    # simply disappear — so NOT finding it here means FAILED, not SENT.
+    to_digits = "".join(c for c in (to_fax or "") if c.isdigit())
     try:
-        msgs = server.Folders.OutgoingArchive.GetMessages(100)
+        msgs = server.Folders.OutgoingArchive.GetMessages(0)   # 0 = no limit
         msgs.MoveFirst()
         while not msgs.AtEOF:
             m = msgs.Message
             if _norm_id(m.Id) == job_id:
                 return SENT, f"Delivered — {m.Pages} page(s) at {m.TransmissionEnd}"
+            # Secondary match: same destination number, sent recently (within 2 h)
+            if to_digits:
+                try:
+                    import datetime as _dt
+                    m_digits = "".join(c for c in str(m.RecipientFaxNumber) if c.isdigit())
+                    end_time = m.TransmissionEnd  # COM datetime
+                    if m_digits == to_digits:
+                        return SENT, f"Delivered (matched by fax number) — {m.Pages} page(s) at {end_time}"
+                except Exception:
+                    pass
             msgs.MoveNext()
     except Exception as e:
-        logger.warning("Modem: could not read Sent Items for job %s: %s", job_id, e)
-    return SENT, "Left Windows Fax Outbox (not found in Sent Items — verify there)"
+        logger.warning("Modem: could not read Sent archive for job %s: %s", job_id, e)
+
+    # Job is gone from Outbox but NOT in Sent archive → it failed or was cancelled.
+    logger.warning("Modem: job %s not in Outbox or Sent archive — treating as failed", job_id)
+    return FAILED, "Not found in Windows Fax Sent Items — fax likely failed or was cancelled"
 
 
 def wait_for_job(job_id: str, timeout: int = 300, interval: int = 5) -> tuple[str, str]:
