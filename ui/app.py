@@ -42,7 +42,7 @@ class FaxBridgeApp(ctk.CTk):
         self.config = config
         DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-        self.title("FaxBridge")
+        self.title(f"FaxBridge v{APP_VERSION}")
         self.geometry("980x670")
         self.minsize(820, 580)
 
@@ -119,7 +119,13 @@ class FaxBridgeApp(ctk.CTk):
             hdr, text="FaxBridge",
             font=("", 13),
             text_color=BRAND_PRIMARY,
-        ).pack(side="left", padx=12, pady=10)
+        ).pack(side="left", padx=(12, 6), pady=10)
+
+        ctk.CTkLabel(
+            hdr, text=f"v{APP_VERSION}",
+            font=("", 10),
+            text_color="#877aa0",
+        ).pack(side="left", pady=10)
 
         ctk.CTkLabel(
             hdr, text="pharmaid.ca",
