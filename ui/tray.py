@@ -96,7 +96,7 @@ class TrayIcon:
 
     def _do_send_fax(self) -> None:
         self._do_show()
-        self.app.after(80, lambda: self.app.tabs.set("Send Fax"))
+        self.app.after(80, lambda: self.app.show_page("Send Fax"))
 
     def _quit(self, icon=None, item=None) -> None:
         self.stop()

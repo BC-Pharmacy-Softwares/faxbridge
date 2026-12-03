@@ -4,7 +4,7 @@ import os
 import subprocess
 import sys
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
@@ -17,17 +17,7 @@ from ui.zoom import next_zoom
 logger = logging.getLogger(__name__)
 
 BRAND_AMBER  = "#FFB000"
-BRAND_DARK   = "#1E1625"
-BRAND_PLUM   = "#49234F"
-BRAND_GREEN  = "#16A34A"
-BRAND_RED    = "#DC2626"
-BRAND_BLUE   = "#2563EB"
-ROW_ALT      = ("gray90", "gray20")
-ROW_UNREAD   = ("#EEF2FF", "#1e1e3a")   # subtle blue tint for unread
-
-
-def _trunc(text: str, n: int) -> str:
-    return text if len(text) <= n else text[:n - 1] + "…"
+BRAND_PLUM = "#49234F"
 
 
 def _fmt_date(raw: str) -> str:
@@ -64,57 +54,22 @@ class FaxInboxTab(ctk.CTkFrame):
     # ── Layout ────────────────────────────────────────────────────────────────
 
     def _build(self) -> None:
-        # Top toolbar
-        toolbar = ctk.CTkFrame(self, fg_color="transparent")
-        toolbar.pack(fill="x", padx=14, pady=(10, 4))
-
-        ctk.CTkLabel(toolbar, text="WinRx Inbound",
-                     font=("Segoe UI", 14, "bold")).pack(side="left")
-
-        self._unread_badge = ctk.CTkLabel(
-            toolbar, text="", width=28, height=22,
-            fg_color=BRAND_RED, corner_radius=11,
-            font=("Segoe UI", 10, "bold"), text_color="white",
-        )
-        # packed only when count > 0
-
-        ctk.CTkButton(
-            toolbar, text="⟳  Refresh",
-            width=90, height=28, font=("Segoe UI", 11),
-            fg_color=BRAND_PLUM, hover_color="#6a2f5c",
-            corner_radius=6, command=self.refresh,
-        ).pack(side="right", padx=(4, 0))
-
-        ctk.CTkButton(
-            toolbar, text="Mark All Read",
-            width=110, height=28, font=("Segoe UI", 11),
-            fg_color="transparent", border_width=1,
-            border_color=("gray70", "gray50"),
-            text_color=("gray30", "gray70"),
-            hover_color=("gray88", "gray25"),
-            corner_radius=6, command=self._mark_all_read,
-        ).pack(side="right", padx=4)
-
-        # Main split: list (left) + viewer (right)
-        pane = ctk.CTkFrame(self, fg_color="transparent")
-        pane.pack(fill="both", expand=True, padx=14, pady=(0, 10))
-
-        # ── LEFT: fax list ────────────────────────────────────────────────────
-        list_frame = ctk.CTkFrame(pane, width=360, corner_radius=10,
-                                   fg_color=("white", "gray17"),
-                                   border_width=1, border_color=("gray80", "gray30"))
-        list_frame.pack(side="left", fill="y", padx=(0, 6))
+        pane = ctk.CTkFrame(self, fg_color="transparent", corner_radius=0)
+        pane.pack(fill="both", expand=True)
+        list_frame = ctk.CTkFrame(pane, width=252, corner_radius=0, fg_color=("white", "gray15"))
+        list_frame.pack(side="left", fill="y")
         list_frame.pack_propagate(False)
-
-        # list header
-        lhdr = ctk.CTkFrame(list_frame, corner_radius=0,
-                              fg_color=(BRAND_DARK, "#2a1e35"), height=32)
-        lhdr.pack(fill="x")
-        lhdr.pack_propagate(False)
-        for text, w in [("Date", 130), ("From", 120), ("Pages", 50), ("", 60)]:
-            ctk.CTkLabel(lhdr, text=text, width=w, anchor="w",
-                          font=("Segoe UI", 10, "bold"), text_color="white",
-                          ).pack(side="left", padx=8, pady=6)
+        heading = ctk.CTkFrame(list_frame, fg_color="transparent")
+        heading.pack(fill="x", padx=12, pady=(16, 4))
+        ctk.CTkLabel(heading, text="WinRx Inbound", font=("Segoe UI", 20, "bold")).pack(side="left")
+        self._unread_badge = ctk.CTkLabel(heading, text="", font=("Segoe UI", 12))
+        actions = ctk.CTkFrame(list_frame, fg_color="transparent")
+        actions.pack(fill="x", padx=12, pady=(4, 12))
+        for label, command in (("Refresh", self.refresh), ("Mark all read", self._mark_all_read)):
+            ctk.CTkButton(actions, text=label, command=command, width=94, height=32,
+                          fg_color="transparent", border_width=1, border_color=("gray80", "gray40"),
+                          text_color=("gray15", "gray85"), hover_color=("gray92", "gray25"),
+                          font=("Segoe UI", 13)).pack(side="left", padx=(0, 8))
 
         self._list_scroll = ctk.CTkScrollableFrame(
             list_frame, fg_color="transparent", corner_radius=0)
@@ -136,7 +91,7 @@ class FaxInboxTab(ctk.CTkFrame):
         # viewer toolbar
         vtb = ctk.CTkFrame(viewer_frame, fg_color=("gray95", "gray20"),
                             corner_radius=0, height=38)
-        vtb.pack(fill="x")
+        vtb.pack(side="bottom", fill="x")
         vtb.pack_propagate(False)
 
         self._prev_btn = ctk.CTkButton(
@@ -172,30 +127,20 @@ class FaxInboxTab(ctk.CTkFrame):
             corner_radius=6, command=self._zoom_fit,
         ).pack(side="left", padx=(4, 8))
 
-        self._open_ext_btn = ctk.CTkButton(
-            vtb, text="Open in viewer ↗", width=130, height=28,
-            font=("Segoe UI", 11),
-            fg_color="transparent", border_width=1,
-            border_color=("gray70", "gray50"),
-            text_color=("gray30", "gray70"),
-            hover_color=("gray88", "gray25"),
-            corner_radius=6, command=self._open_external,
-        )
-        self._open_ext_btn.pack(side="right", padx=8, pady=4)
-
-        self._ocr_erx_btn = ctk.CTkButton(
-            vtb, text="🔍 OCR → eRx", width=120, height=28,
-            font=("Segoe UI", 11, "bold"),
-            fg_color="#16A34A", hover_color="#128a3a",
-            corner_radius=6, command=self._ocr_to_erx,
-        )
-        self._ocr_erx_btn.pack(side="right", padx=(0, 4), pady=4)
-
-        self._viewer_info = ctk.CTkLabel(
-            vtb, text="Select a fax to preview", font=("Segoe UI", 11),
-            text_color="gray50",
-        )
-        self._viewer_info.pack(side="left", padx=8)
+        header = ctk.CTkFrame(viewer_frame, fg_color="transparent")
+        header.pack(fill="x", padx=12, pady=8)
+        self._viewer_info = ctk.CTkLabel(header, text="Select a fax", anchor="w",
+                                         font=("Segoe UI", 18, "bold"))
+        self._viewer_info.pack(fill="x", pady=(0, 4))
+        self._ocr_erx_btn = ctk.CTkButton(header, text="OCR → eRx", width=108, height=32,
+                                          fg_color=BRAND_PLUM, hover_color="#693365",
+                                          command=self._ocr_to_erx)
+        self._ocr_erx_btn.pack(side="right")
+        self._open_ext_btn = ctk.CTkButton(header, text="Open in viewer", width=110, height=32,
+                                           fg_color="transparent", border_width=1,
+                                           text_color=(BRAND_PLUM, "gray85"), hover_color=("gray92", "gray25"),
+                                           command=self._open_external)
+        self._open_ext_btn.pack(side="right", padx=8)
 
         # Canvas for PDF page rendering, scrollable when zoomed in
         import tkinter as tk
@@ -204,7 +149,7 @@ class FaxInboxTab(ctk.CTkFrame):
         canvas_box.grid_rowconfigure(0, weight=1)
         canvas_box.grid_columnconfigure(0, weight=1)
         self._canvas = tk.Canvas(
-            canvas_box, bg="#2b2b2b", highlightthickness=0, cursor="fleur")
+            canvas_box, bg="#F5F0F7" if ctk.get_appearance_mode() == "Light" else "#262029", highlightthickness=0, cursor="fleur")
         self._canvas.grid(row=0, column=0, sticky="nsew")
         vbar = ctk.CTkScrollbar(canvas_box, orientation="vertical", command=self._canvas.yview)
         vbar.grid(row=0, column=1, sticky="ns")
@@ -249,39 +194,38 @@ class FaxInboxTab(ctk.CTkFrame):
             self._update_unread_badge(0)
             return
 
+        previous_day = None
+        today = datetime.now().date()
         unread_count = 0
         for i, row in enumerate(rows):
             fax_id = row.get("ID", i)
             unread  = int(row.get("Unread") or 0)
             if unread:
                 unread_count += 1
-            self._add_list_row(fax_id, row, i, unread)
+            stamp = _fmt_date(str(row.get("EntryDate") or ""))
+            day, _, time = stamp.partition("  ")
+            if day != previous_day:
+                group = {today.isoformat(): "Today", (today - timedelta(days=1)).isoformat(): "Yesterday"}.get(day, day)
+                ctk.CTkLabel(self._list_scroll, text=group, anchor="w",
+                             font=("Segoe UI", 14, "bold")).pack(fill="x", padx=10, pady=(12, 4))
+                previous_day = day
+            self._add_list_row(fax_id, row, time, unread)
 
         self._update_unread_badge(unread_count)
 
-    def _add_list_row(self, fax_id: int, row: dict, idx: int, unread: int) -> None:
-        bg = ROW_UNREAD if unread else (ROW_ALT if idx % 2 == 0 else ("gray96", "gray13"))
-        frame = ctk.CTkFrame(
-            self._list_scroll, fg_color=bg, corner_radius=0, height=42, cursor="hand2")
+    def _add_list_row(self, fax_id: int, row: dict, time: str, unread: int) -> None:
+        selected = fax_id == self._selected_id
+        frame = ctk.CTkFrame(self._list_scroll, corner_radius=0, cursor="hand2",
+                             fg_color=("#FFF0C2", "#3a2a10") if selected else ("white", "gray15"))
         frame.pack(fill="x")
-        frame.pack_propagate(False)
-
-        date_str = _fmt_date(str(row.get("EntryDate") or ""))
-        name     = _trunc(sender_label(row), 16)
-        pages    = str(row.get("PAGES") or "?")
-        bold     = "bold" if unread else "normal"
-
-        ctk.CTkLabel(frame, text=date_str, width=130, anchor="w",
-                     font=("Segoe UI", 10, bold)).pack(side="left", padx=(8, 2))
-        ctk.CTkLabel(frame, text=name, width=120, anchor="w",
-                     font=("Segoe UI", 10, bold)).pack(side="left", padx=2)
-        ctk.CTkLabel(frame, text=pages, width=50, anchor="center",
-                     font=("Segoe UI", 10)).pack(side="left", padx=2)
-
-        if unread:
-            dot = ctk.CTkFrame(frame, width=8, height=8,
-                                fg_color=BRAND_BLUE, corner_radius=4)
-            dot.pack(side="right", padx=10)
+        marker = ctk.CTkLabel(frame, width=14, text="●" if unread else "", text_color=BRAND_AMBER)
+        marker.pack(side="left", padx=(4, 0))
+        pages = str(row.get("PAGES") or "?")
+        ctk.CTkLabel(frame, text=sender_label(row), height=24, anchor="w",
+                     font=("Segoe UI", 15, "bold" if unread else "normal")).pack(fill="x", pady=(6, 0))
+        count = f"{pages} page" if pages == "1" else f"{pages} pages"
+        ctk.CTkLabel(frame, text=" · ".join(filter(None, (time, count))), height=20,
+                     anchor="w", font=("Segoe UI", 13)).pack(fill="x", pady=(0, 6))
 
         sep = ctk.CTkFrame(self._list_scroll, height=1,
                            fg_color=("gray84", "gray25"), corner_radius=0)
@@ -294,7 +238,7 @@ class FaxInboxTab(ctk.CTkFrame):
 
     def _update_unread_badge(self, count: int) -> None:
         if count > 0:
-            self._unread_badge.configure(text=str(count))
+            self._unread_badge.configure(text=f"{count} unread")
             self._unread_badge.pack(side="left", padx=(6, 0))
         else:
             self._unread_badge.pack_forget()
@@ -305,7 +249,7 @@ class FaxInboxTab(ctk.CTkFrame):
         # Highlight selected row
         for fid, frame in self._row_widgets.items():
             frame.configure(fg_color=("#FFF0C2", "#3a2a10") if fid == fax_id
-                            else ("gray96", "gray13"))
+                            else ("white", "gray15"))
 
         self._selected_id = fax_id
         row = next((r for r in self._rows if r.get("ID") == fax_id), None)
@@ -319,6 +263,7 @@ class FaxInboxTab(ctk.CTkFrame):
             threading.Thread(
                 target=self._do_mark_read, args=(fax_id,), daemon=True).start()
 
+        self._viewer_info.configure(text=sender_label(row))
         self._load_document(row)
 
     def _do_mark_read(self, fax_id: int) -> None:
@@ -354,11 +299,6 @@ class FaxInboxTab(ctk.CTkFrame):
             self._show_placeholder(f"Cannot open file:\n{e}")
             return
 
-        sender = sender_label(row)
-        self._viewer_info.configure(
-            text=f"From: {sender}  ·  {self._doc.page_count} page(s)",
-            text_color=("gray30", "gray70"),
-        )
         self._redraw()
 
     def _show_placeholder(self, msg: str) -> None:
@@ -512,7 +452,7 @@ class FaxInboxTab(ctk.CTkFrame):
 
     def _show_erx_dialog(self, fields: dict, fax_path: str) -> None:
         """Restore button and open the review dialog on the main thread."""
-        self._ocr_erx_btn.configure(text="🔍 OCR → eRx", state="normal")
+        self._ocr_erx_btn.configure(text="OCR → eRx", state="normal")
         from ui.dialogs.erx_review import ErxReviewDialog
         ErxReviewDialog(self, self.config, fields, fax_path=fax_path)
 

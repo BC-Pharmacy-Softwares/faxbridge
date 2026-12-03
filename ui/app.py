@@ -43,7 +43,7 @@ class FaxBridgeApp(ctk.CTk):
         DATA_DIR.mkdir(parents=True, exist_ok=True)
 
         self.title(f"FaxBridge v{APP_VERSION}")
-        self.geometry("980x670")
+        self.geometry("1200x740")
         self.minsize(820, 580)
 
         self._watcher: FaxWatcher | None = None
@@ -79,76 +79,30 @@ class FaxBridgeApp(ctk.CTk):
     # ── Layout ──────────────────────────────────────────────────────────────
 
     def _build(self) -> None:
-        # App header — PharmAid brand bar
-        hdr = ctk.CTkFrame(self, height=56, corner_radius=0,
-                            fg_color=BRAND_DARK)
-        hdr.pack(fill="x")
-        hdr.pack_propagate(False)
+        sidebar = ctk.CTkFrame(self, width=172, corner_radius=0, fg_color=BRAND_DARK)
+        sidebar.pack(side="left", fill="y")
+        sidebar.pack_propagate(False)
+        brand = ctk.CTkFrame(sidebar, fg_color="transparent")
+        brand.pack(fill="x", padx=12, pady=24)
+        from PIL import Image
+        logo_path = Path(__file__).resolve().parent.parent / "assets" / "logomark.png"
+        if logo_path.is_file():
+            with Image.open(logo_path) as source:
+                logo = ctk.CTkImage(source.convert("RGBA"), size=(40, 40))
+            ctk.CTkLabel(brand, image=logo, text="").pack(side="left", padx=(0, 8))
+        for label, size, color in (("FaxBridge", 20, "white"), ("PharmAid", 14, BRAND_PRIMARY)):
+            ctk.CTkLabel(brand, text=label, height=20, font=("Segoe UI", size, "bold"),
+                         text_color=color).pack(anchor="w")
 
-        # Brand mark — load logomark image, fall back to text
-        logo_widget = None
-        try:
-            from PIL import Image as PILImage
-            import customtkinter as _ctk
-            _lm_path = Path(__file__).parent.parent / "assets" / "logomark.png"
-            if _lm_path.exists():
-                _img = PILImage.open(_lm_path).convert("RGBA").resize((36, 36), PILImage.LANCZOS)
-                _ctk_img = _ctk.CTkImage(light_image=_img, dark_image=_img, size=(36, 36))
-                logo_widget = ctk.CTkLabel(hdr, image=_ctk_img, text="")
-        except Exception:
-            pass
-        if logo_widget:
-            logo_widget.pack(side="left", padx=(12, 4), pady=10)
-        else:
-            ctk.CTkLabel(
-                hdr, text="R",
-                font=("Georgia", 22, "bold"),
-                text_color=BRAND_PRIMARY,
-            ).pack(side="left", padx=(16, 4), pady=10)
+        ctk.CTkLabel(sidebar, text=f"pharmaid.ca   ·   v{APP_VERSION}", text_color="#D4C8D5",
+                     font=("Segoe UI", 12)).pack(side="bottom", pady=8)
+        ctk.CTkButton(sidebar, text="Help", command=self._open_help, anchor="w",
+                      fg_color="transparent", hover_color=BRAND_PLUM).pack(side="bottom", fill="x", padx=12)
 
-        ctk.CTkLabel(
-            hdr, text="PharmAid",
-            font=("", 18, "bold"),
-            text_color="white",
-        ).pack(side="left", padx=(0, 12), pady=10)
-
-        ctk.CTkFrame(hdr, width=1, fg_color="#444060").pack(
-            side="left", fill="y", pady=14)
-
-        ctk.CTkLabel(
-            hdr, text="FaxBridge",
-            font=("", 13),
-            text_color=BRAND_PRIMARY,
-        ).pack(side="left", padx=(12, 6), pady=10)
-
-        ctk.CTkLabel(
-            hdr, text=f"v{APP_VERSION}",
-            font=("", 10),
-            text_color="#877aa0",
-        ).pack(side="left", pady=10)
-
-        ctk.CTkLabel(
-            hdr, text="pharmaid.ca",
-            font=("", 10),
-            text_color="#877aa0",
-            cursor="hand2",
-        ).pack(side="right", padx=16, pady=10)
-
-        ctk.CTkButton(
-            hdr, text="? Help",
-            width=64, height=28,
-            font=("", 10),
-            fg_color="transparent",
-            border_width=1, border_color="#444060",
-            text_color="#877aa0",
-            hover_color="#2a1e35",
-            corner_radius=6,
-            cursor="hand2",
-            command=self._open_help,
-        ).pack(side="right", padx=(0, 8), pady=14)
-
+        workspace = ctk.CTkFrame(self, corner_radius=0)
+        workspace.pack(side="left", fill="both", expand=True)
         # Update banner (hidden until an update is found)
-        self._update_bar = ctk.CTkFrame(self, height=36, corner_radius=0,
+        self._update_bar = ctk.CTkFrame(workspace, height=36, corner_radius=0,
                                          fg_color=BRAND_PRIMARY)
         self._update_bar.pack_propagate(False)
         # (not packed yet — shown only when update available)
@@ -178,22 +132,31 @@ class FaxBridgeApp(ctk.CTk):
             command=lambda: self._update_bar.pack_forget(),
         ).pack(side="right", pady=4)
 
-        # Tab view
-        self.tabs = ctk.CTkTabview(self)
-        self.tabs.pack(fill="both", expand=True, padx=12, pady=12)
-
-        for name in ("WinRx Inbound", "WinRx Outgoing", "WinRx Fax Status",
-                      "Send Fax", "Settings"):
-            self.tabs.add(name)
+        self.content = ctk.CTkFrame(workspace, corner_radius=0)
+        self.content.pack(fill="both", expand=True)
+        self.content.grid_columnconfigure(0, weight=1)
+        self.content.grid_rowconfigure(0, weight=1)
+        self.pages = {}
+        self.nav_buttons = {}
+        for name in ("WinRx Inbound", "WinRx Outgoing", "WinRx Fax Status", "Send Fax", "Settings"):
+            page = ctk.CTkFrame(self.content, corner_radius=0)
+            page.grid(row=0, column=0, sticky="nsew")
+            self.pages[name] = page
+            button = ctk.CTkButton(sidebar, text=name, anchor="w", height=42, corner_radius=0,
+                                   fg_color="transparent", hover_color=BRAND_PLUM, text_color="white",
+                                   font=("Segoe UI", 15), command=lambda n=name: self.show_page(n))
+            button.pack(fill="x", pady=1)
+            self.nav_buttons[name] = button
+        self.show_page("WinRx Inbound")
 
         self.fax_inbox_tab = FaxInboxTab(
-            self.tabs.tab("WinRx Inbound"),
+            self.pages["WinRx Inbound"],
             self.config,
         )
         self.fax_inbox_tab.pack(fill="both", expand=True)
 
         self.winrx_tab = WinRxTab(
-            self.tabs.tab("WinRx Outgoing"),
+            self.pages["WinRx Outgoing"],
             self.config,
             monitor_start_cb=self._start_winrx_monitor,
             monitor_stop_cb=self._stop_winrx_monitor,
@@ -202,20 +165,20 @@ class FaxBridgeApp(ctk.CTk):
         self.winrx_tab.pack(fill="both", expand=True)
 
         self.outbound_tab = OutboundTab(
-            self.tabs.tab("Send Fax"),
+            self.pages["Send Fax"],
             self.config,
             self._sender,
         )
         self.outbound_tab.pack(fill="both", expand=True)
 
         self.send_log_tab = SendLogTab(
-            self.tabs.tab("WinRx Fax Status"),
+            self.pages["WinRx Fax Status"],
             self.config,
         )
         self.send_log_tab.pack(fill="both", expand=True)
 
         self.settings_tab = SettingsTab(
-            self.tabs.tab("Settings"),
+            self.pages["Settings"],
             self.config,
             save_callback=self._on_settings_saved,
         )
@@ -232,6 +195,13 @@ class FaxBridgeApp(ctk.CTk):
         self.inbound_tab.pack(fill="both", expand=True)
 
     # ── Watcher control ──────────────────────────────────────────────────────
+
+    def show_page(self, name):
+        self.pages[name].tkraise()
+        for title, button in self.nav_buttons.items():
+            active = title == name
+            button.configure(fg_color=BRAND_PLUM if active else "transparent",
+                             text_color=BRAND_PRIMARY if active else "white")
 
     def _make_copier(self) -> FaxCopier:
         def _on_copied(src: str, dest: str) -> None:
@@ -438,7 +408,7 @@ class FaxBridgeApp(ctk.CTk):
 
     def _open_erx_review(self, fields: dict, fax_path: str) -> None:
         """Open the eRx review dialog on the main thread and switch to WinRx Inbound."""
-        self.tabs.set("WinRx Inbound")
+        self.show_page("WinRx Inbound")
         from ui.dialogs.erx_review import ErxReviewDialog
         ErxReviewDialog(self, self.config, fields, fax_path=fax_path)
 
@@ -471,7 +441,7 @@ class FaxBridgeApp(ctk.CTk):
         self._update_lbl.configure(
             text=f"FaxBridge {version} is available — you have {APP_VERSION}"
         )
-        self._update_bar.pack(fill="x", after=self.winfo_children()[0])
+        self._update_bar.pack(fill="x", before=self.content)
 
     def _open_releases(self) -> None:
         url = getattr(self, "_update_url", updater.RELEASES_URL)
