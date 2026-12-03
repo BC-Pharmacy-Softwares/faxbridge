@@ -142,7 +142,7 @@ class FaxBridgeApp(ctk.CTk):
             page = ctk.CTkFrame(self.content, corner_radius=0)
             page.grid(row=0, column=0, sticky="nsew")
             self.pages[name] = page
-            button = ctk.CTkButton(sidebar, text=name, anchor="w", height=42, corner_radius=0,
+            button = ctk.CTkButton(sidebar, text=name, anchor="w", height=42, corner_radius=0, border_spacing=12,
                                    fg_color="transparent", hover_color=BRAND_PLUM, text_color="white",
                                    font=("Segoe UI", 15), command=lambda n=name: self.show_page(n))
             button.pack(fill="x", pady=1)

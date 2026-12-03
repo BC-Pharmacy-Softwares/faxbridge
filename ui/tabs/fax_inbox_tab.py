@@ -45,6 +45,7 @@ class FaxInboxTab(ctk.CTkFrame):
         self._rows: list[dict] = []          # current DB rows
         self._selected_id: Optional[int] = None
         self._page_index: int = 0
+        self._placeholder = "Select a fax from the list to preview its pages."
         self._doc = None                     # fitz.Document or None
         self._zoom: Optional[int] = None     # None = fit whole page, else percent
         self._row_widgets: dict[int, ctk.CTkFrame] = {}  # id → row frame
@@ -57,7 +58,10 @@ class FaxInboxTab(ctk.CTkFrame):
         pane = ctk.CTkFrame(self, fg_color="transparent", corner_radius=0)
         pane.pack(fill="both", expand=True)
         list_frame = ctk.CTkFrame(pane, width=252, corner_radius=0, fg_color=("white", "gray15"))
-        list_frame.pack(side="left", fill="y")
+        pane.grid_columnconfigure(0, weight=3, uniform="inbox")
+        pane.grid_columnconfigure(1, weight=7, uniform="inbox")
+        pane.grid_rowconfigure(0, weight=1)
+        list_frame.grid(row=0, column=0, sticky="nsew")
         list_frame.pack_propagate(False)
         heading = ctk.CTkFrame(list_frame, fg_color="transparent")
         heading.pack(fill="x", padx=12, pady=(16, 4))
@@ -66,7 +70,7 @@ class FaxInboxTab(ctk.CTkFrame):
         actions = ctk.CTkFrame(list_frame, fg_color="transparent")
         actions.pack(fill="x", padx=12, pady=(4, 12))
         for label, command in (("Refresh", self.refresh), ("Mark all read", self._mark_all_read)):
-            ctk.CTkButton(actions, text=label, command=command, width=94, height=32,
+            ctk.CTkButton(actions, text=label, command=command, width=78, height=32,
                           fg_color="transparent", border_width=1, border_color=("gray80", "gray40"),
                           text_color=("gray15", "gray85"), hover_color=("gray92", "gray25"),
                           font=("Segoe UI", 13)).pack(side="left", padx=(0, 8))
@@ -86,7 +90,7 @@ class FaxInboxTab(ctk.CTkFrame):
         viewer_frame = ctk.CTkFrame(pane, corner_radius=10,
                                      fg_color=("white", "gray17"),
                                      border_width=1, border_color=("gray80", "gray30"))
-        viewer_frame.pack(side="left", fill="both", expand=True)
+        viewer_frame.grid(row=0, column=1, sticky="nsew")
 
         # viewer toolbar
         vtb = ctk.CTkFrame(viewer_frame, fg_color=("gray95", "gray20"),
@@ -131,7 +135,6 @@ class FaxInboxTab(ctk.CTkFrame):
         header.pack(fill="x", padx=12, pady=8)
         self._viewer_info = ctk.CTkLabel(header, text="Select a fax", anchor="w",
                                          font=("Segoe UI", 18, "bold"))
-        self._viewer_info.pack(fill="x", pady=(0, 4))
         self._ocr_erx_btn = ctk.CTkButton(header, text="OCR → eRx", width=108, height=32,
                                           fg_color=BRAND_PLUM, hover_color="#693365",
                                           command=self._ocr_to_erx)
@@ -141,6 +144,7 @@ class FaxInboxTab(ctk.CTkFrame):
                                            text_color=(BRAND_PLUM, "gray85"), hover_color=("gray92", "gray25"),
                                            command=self._open_external)
         self._open_ext_btn.pack(side="right", padx=8)
+        self._viewer_info.pack(side="left", fill="x", expand=True)
 
         # Canvas for PDF page rendering, scrollable when zoomed in
         import tkinter as tk
@@ -220,10 +224,12 @@ class FaxInboxTab(ctk.CTkFrame):
         frame.pack(fill="x")
         marker = ctk.CTkLabel(frame, width=14, text="●" if unread else "", text_color=BRAND_AMBER)
         marker.pack(side="left", padx=(4, 0))
-        pages = str(row.get("PAGES") or "?")
+        pages = str(row.get("PAGES") or "").strip()
         ctk.CTkLabel(frame, text=sender_label(row), height=24, anchor="w",
                      font=("Segoe UI", 15, "bold" if unread else "normal")).pack(fill="x", pady=(6, 0))
-        count = f"{pages} page" if pages == "1" else f"{pages} pages"
+        count = ""
+        if pages.isdecimal() and int(pages) > 0:
+            count = f"{pages} page" if pages == "1" else f"{pages} pages"
         ctk.CTkLabel(frame, text=" · ".join(filter(None, (time, count))), height=20,
                      anchor="w", font=("Segoe UI", 13)).pack(fill="x", pady=(0, 6))
 
@@ -302,6 +308,7 @@ class FaxInboxTab(ctk.CTkFrame):
         self._redraw()
 
     def _show_placeholder(self, msg: str) -> None:
+        self._placeholder = msg
         self._canvas.delete("all")
         w = self._canvas.winfo_width() or 400
         h = self._canvas.winfo_height() or 500
@@ -354,6 +361,7 @@ class FaxInboxTab(ctk.CTkFrame):
 
     def _redraw(self) -> None:
         if not self._doc:
+            self._show_placeholder(self._placeholder)
             return
         self._canvas.delete("all")
 

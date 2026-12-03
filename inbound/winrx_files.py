@@ -44,6 +44,7 @@ def sender_label(row: dict) -> str:
     """WinRx leaves NAME blank on faxes it imports; fall back to its description."""
     for key in ("NAME", "Note", "FAXNUM"):
         val = str(row.get(key) or "").strip()
-        if val:
+        if val and val.casefold() != "new fax":
             return val
-    return "New fax"
+    fax_id = row.get("ID")
+    return f"Received fax #{fax_id}" if fax_id is not None else "New fax"

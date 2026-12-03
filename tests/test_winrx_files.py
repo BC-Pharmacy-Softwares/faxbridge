@@ -67,3 +67,8 @@ def test_sender_label_falls_back_to_description():
     assert sender_label({"NAME": "", "Note": "LAW, BEATRICE - ERX"}) == "LAW, BEATRICE - ERX"
     assert sender_label({"NAME": None, "Note": "", "FAXNUM": "6045550100"}) == "6045550100"
     assert sender_label({"NAME": "", "Note": None}) == "New fax"
+
+
+def test_generic_note_does_not_hide_number_or_identifier():
+    assert sender_label({"Note": "New fax", "FAXNUM": "5550100", "ID": 72}) == "5550100"
+    assert sender_label({"Note": "New fax", "ID": 72}) == "Received fax #72"
