@@ -116,6 +116,30 @@ def insert_fax_erx(config, fields: dict) -> tuple[Optional[str], Optional[str]]:
         logger.error(msg)
         return None, msg
 
+    medications = fields.get("medications", [fields])
+    if not medications or any(not med.get("drug_name", "").strip() for med in medications):
+        return None, "Enter a drug name for each medication."
+
+    try:
+        statements = []
+        for med in medications:
+            values = dict(fields, **med)
+            statements.append(_prepare_insert(values, schema, user, branch))
+        keys = []
+        with _conn(config) as cn:
+            cur = cn.cursor()
+            for sql, params, key_col in statements:
+                cur.execute(sql, params)
+                row = cur.fetchone() if key_col else None
+                keys.append(str(row[0]) if row else WINRX_FAX_ERX_ID)
+            cn.commit()
+        return ", ".join(keys), None
+    except Exception as e:
+        logger.error("ERX insert failed: %s", e)
+        return None, str(e)
+
+
+def _prepare_insert(fields, schema, user, branch):
     dr_surname, dr_given = split_prescriber(fields.get("dr_name") or "")
     note = (fields.get("note") or "").strip()
     licence = (fields.get("dr_number") or "").strip()
@@ -145,14 +169,14 @@ def insert_fax_erx(config, fields: dict) -> tuple[Optional[str], Optional[str]]:
     if "XDRUG" not in inserts:
         msg = "No matching ERX columns found — cannot insert (check SQL Server connection)"
         logger.error(msg)
-        return None, msg
+        raise ValueError(msg)
 
     inserts, problems = _fit_to_schema(inserts, schema)
     if problems:
         msg = ("Some fields are longer than WinRx allows. Shorten them and try again:\n  "
                + "\n  ".join(problems))
         logger.warning("ERX insert blocked: %s", "; ".join(problems))
-        return None, msg
+        raise ValueError(msg)
 
     cols = ", ".join(f"[{schema[k]['name']}]" for k in inserts)
     placeholders = ", ".join("?" * len(inserts))
@@ -160,19 +184,4 @@ def insert_fax_erx(config, fields: dict) -> tuple[Optional[str], Optional[str]]:
     output = f" OUTPUT INSERTED.[{key_col}]" if key_col else ""
     sql = f"INSERT INTO dbo.ERX ({cols}){output} VALUES ({placeholders})"
 
-    try:
-        with _conn(config) as cn:
-            cur = cn.cursor()
-            cur.execute(sql, list(inserts.values()))
-            row = cur.fetchone() if key_col else None
-            inserted_id = str(row[0]) if row else WINRX_FAX_ERX_ID
-            cn.commit()
-            logger.info("ERX inserted: key=%s user=%s drug=%s patient=%s %s",
-                        inserted_id, user,
-                        fields.get("drug_name", "?"),
-                        fields.get("patient_surname", "?"),
-                        fields.get("patient_given", ""))
-            return inserted_id, None
-    except Exception as e:
-        logger.error("ERX insert failed: %s", e)
-        return None, str(e)
+    return sql, list(inserts.values()), key_col

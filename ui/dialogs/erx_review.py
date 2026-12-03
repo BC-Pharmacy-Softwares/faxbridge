@@ -204,6 +204,10 @@ class ErxReviewDialog(ctk.CTkToplevel):
             row=row, column=0, columnspan=2, sticky="ew", padx=4, pady=2)
         row += 1
 
+        ctk.CTkButton(scrollable, text="+ Add medication", command=self._add_medication).grid(
+            row=row, column=0, columnspan=2, padx=4, pady=4, sticky="w")
+        row += 1
+
         # Clinical notes
         self._section_label(scrollable, "Clinical Notes", row_offset=row)
         row += 1
@@ -299,16 +303,18 @@ class ErxReviewDialog(ctk.CTkToplevel):
                 "refills":      self.fields.get("refills", ""),
             }]
 
-        for i, med in enumerate(medications):
-            card = MedicationCard(self._med_container, i, med,
-                                  fg_color=("gray92", "gray18"))
-            card.pack(fill="x", pady=4)
-            self._med_cards.append(card)
+        for med in medications or [{}]:
+            self._add_medication(med)
 
-        if not medications:
-            ctk.CTkLabel(self._med_container,
-                         text="No medications extracted — enter details above",
-                         text_color="gray50", font=("Segoe UI", 10)).pack(pady=4)
+    def _add_medication(self, med=None) -> None:
+        card = MedicationCard(self._med_container, len(self._med_cards), med or {},
+                              fg_color=("gray92", "gray18"))
+        card.pack(fill="x", pady=4)
+        self._med_cards.append(card)
+
+    def _medication_values(self):
+        values = [card.get_values() for card in self._med_cards]
+        return [med for med in values if any(med.values())]
 
     # ── Submit ────────────────────────────────────────────────────────────────
 
@@ -326,36 +332,21 @@ class ErxReviewDialog(ctk.CTkToplevel):
         result["raw_text"]   = self.fields.get("raw_text", "")
         result["fax_source"] = self.fax_path or ""
 
-        # Gather medications from cards
-        meds = [card.get_values() for card in self._med_cards]
-        result["medications"] = meds
-
-        # Use first medication drug_name if top-level drug_name is empty
-        if not result.get("drug_name") and meds:
-            result["drug_name"] = meds[0].get("drug_name", "")
-
-        if not result.get("drug_name"):
+        meds = self._medication_values()
+        if not meds or any(not med["drug_name"] for med in meds):
             messagebox.showwarning(
                 "Missing Drug",
-                "Please enter at least the Drug / Medication name before creating the eRx.",
+                "Enter a drug name for each medication before creating the eRx.",
                 parent=self,
             )
             return
+        result["medications"] = meds
 
         self._submit_btn.configure(state="disabled", text="Submitting…")
 
         def _do_insert():
             from db.erx import insert_fax_erx
-            # Flatten first medication to top-level fields for WinRx
-            flat = dict(result)
-            if meds:
-                flat.update({
-                    "drug_name": meds[0].get("drug_name", ""),
-                    "qty":       meds[0].get("qty", ""),
-                    "sig":       meds[0].get("sig", ""),
-                    "refills":   meds[0].get("refills", ""),
-                })
-            xid, err = insert_fax_erx(self.config, flat)
+            xid, err = insert_fax_erx(self.config, result)
             self.after(0, self._on_done, xid, err)
 
         threading.Thread(target=_do_insert, daemon=True).start()
@@ -373,7 +364,7 @@ class ErxReviewDialog(ctk.CTkToplevel):
         raw_text  = self.fields.get("raw_text", "")
         fname     = str(self.fax_path or "")
         fmt       = self.fields.get("document_format", "unknown")
-        meds      = [card.get_values() for card in self._med_cards]
+        meds      = self._medication_values()
 
         try:
             from ocr.feedback import save_correction
@@ -412,7 +403,7 @@ class ErxReviewDialog(ctk.CTkToplevel):
         if xid is not None:
             messagebox.showinfo(
                 "eRx Created",
-                f"Electronic prescription created in WinRx (ID: {xid}).\n\n"
+                f"Created in WinRx (eRx ID: {xid}).\n\n"
                 "It will appear in the eRx inbox as a pending prescription\n"
                 "with source 'FAX' for the pharmacist to process.",
                 parent=self,

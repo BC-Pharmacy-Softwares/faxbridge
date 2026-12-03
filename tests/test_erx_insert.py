@@ -140,3 +140,22 @@ def test_unreadable_schema_reports_connection_problem(fake):
 ])
 def test_split_prescriber(name, expected):
     assert erx.split_prescriber(name) == expected
+
+
+def test_multiple_reviewed_medications_are_inserted_in_order(fake):
+    db = fake(_winrx_schema())
+    meds = [{"drug_name": "First", "sig": "Directions A"},
+            {"drug_name": "Second", "sig": "Directions B"}]
+    _, err = erx.insert_fax_erx(CONFIG, {"medications": meds})
+    assert err is None
+    assert len(db.inserts) == 2
+    for (_, params), med in zip(db.inserts, meds):
+        assert med["drug_name"] in params and med["sig"] in params
+
+
+def test_invalid_later_medication_blocks_entire_submission(fake):
+    db = fake(_winrx_schema(sig_len=5))
+    meds = [{"drug_name": "First"}, {"drug_name": "Second", "sig": "Too long"}]
+    _, err = erx.insert_fax_erx(CONFIG, {"medications": meds})
+    assert "Sig / directions" in err
+    assert db.inserts == []
