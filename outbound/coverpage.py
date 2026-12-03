@@ -44,7 +44,7 @@ def _wrap(text: str, font: str, size: float, width: float) -> list[str]:
     return lines
 
 
-CREDIT = "Sent with FaxBridge  ·  Powered by PharmAid  ·  pharmaid.ca"
+CREDIT = "Sent with FaxBridge  ·  Powered by PharmAid  ·  www.pharmaid.ca"
 _MARK_NAME = "pharmaid_mark_fax.png"
 
 
