@@ -36,6 +36,7 @@ def _convert_to_tif(src: Path, dest: Path) -> None:
     frames[0].save(dest, format="TIFF", save_all=True, append_images=frames[1:])
 
 DEDUP_FILE_NAME = "fax-received.log"
+MIN_FAX_BYTES = 1024  # anything smaller cannot be a valid fax image
 
 
 class FaxCopier:
@@ -85,6 +86,14 @@ class FaxCopier:
             raise ValueError("WinRx fax folder not configured")
 
         self.winrx_fax_folder.mkdir(parents=True, exist_ok=True)
+
+        try:
+            src_size = src.stat().st_size
+        except OSError:
+            src_size = 0
+        if src_size < MIN_FAX_BYTES:
+            logger.warning("Skipping corrupt/empty fax (%d bytes): %s", src_size, src.name)
+            return False
 
         key = self._dedup_key(src)
         if not force and key in self._dedup:

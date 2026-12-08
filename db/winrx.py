@@ -1,5 +1,6 @@
 """WinRx SQL Server helpers — read-only queries used by inbox and send-log tabs."""
 import logging
+from pathlib import Path
 from typing import Optional
 
 logger = logging.getLogger(__name__)
@@ -279,6 +280,13 @@ def insert_received_fax(config, file_path: str, sender_name: str = "",
     if not HAS_PYODBC:
         return None
     try:
+        file_size = Path(file_path).stat().st_size
+    except OSError:
+        file_size = 0
+    if file_size < 1024:
+        logger.warning("insert_received_fax: skipping corrupt/empty file (%d bytes): %s", file_size, file_path)
+        return None
+    try:
         pages = _count_pages(file_path)
     except Exception:
         pages = 1
@@ -286,6 +294,14 @@ def insert_received_fax(config, file_path: str, sender_name: str = "",
     now = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     try:
         with _conn(config) as cn:
+            cur = cn.cursor()
+            cur.execute(
+                "SELECT COUNT(*) FROM dbo.WINMAIL_RECEIVED WHERE FILENAME = ?", [file_path]
+            )
+            if cur.fetchone()[0] > 0:
+                logger.warning("insert_received_fax: duplicate filename skipped: %s", file_path)
+                return None
+
             cols = _winmail_received_columns(cn)
 
             # Build column/value lists based on what the table actually has
