@@ -8,9 +8,9 @@ WinRx saves a pair of files to the outgoing fax folder:
 FaxBridge watches that folder, parses each XML, sends the fax, then moves
 both files to a Sent/ or Failed/ subfolder.
 
-Windows Fax (modem) jobs finish asynchronously: after submitting, the files
-wait in InProgress/ beside a <stem>.job note holding the Windows job ID, and
-are filed into Sent/ or Failed/ once Windows Fax reports the final result.
+Windows Fax (modem) and RingCentral jobs finish asynchronously: after
+submitting, the files wait in InProgress/ beside a <stem>.job note holding the
+job ID, and are filed into Sent/ or Failed/ once the final result is reported.
 """
 import json
 import logging
@@ -25,8 +25,12 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from db.winrx import IN_PROGRESS
+from outbound import ringcentral
 
 logger = logging.getLogger(__name__)
+
+# Saving settings starts a new monitor while the old one may still be sending
+_send_lock = threading.Lock()
 
 DOC_EXTENSIONS = {".pdf", ".tif", ".tiff", ".PDF", ".TIF", ".TIFF"}
 
@@ -116,6 +120,12 @@ def parse_job(xml_path: Path) -> FaxJob:
         xml_path=xml_path,
         doc_path=doc,
     )
+
+
+def _job_label(job_id: str) -> str:
+    if job_id.startswith(ringcentral.JOB_PREFIX):
+        return f"RingCentral fax {job_id[len(ringcentral.JOB_PREFIX):]}"
+    return f"Windows job {job_id}"
 
 
 def send_id_from_filename(name: str) -> str:
@@ -235,10 +245,10 @@ class WinRxMonitor:
                 if info.get("doc"):
                     job.doc_path = self.in_progress_dir / info["doc"]
                 self._pending[job.xml_path.stem] = [job, info["win_job_id"], info.get("tiff", ""), ""]
-                logger.info("Resumed tracking %s (Windows job %s)", job.xml_path.name, info["win_job_id"])
+                logger.info("Resumed tracking %s (%s)", job.xml_path.name, _job_label(info["win_job_id"]))
                 # Notify UI immediately so the row is visible before the first poll
                 if self.on_progress:
-                    self.on_progress(job, "Sending", f"Resumed (Windows job {info['win_job_id']})")
+                    self.on_progress(job, "Sending", f"Resumed ({_job_label(info['win_job_id'])})")
             except Exception as e:
                 logger.warning("Could not resume %s: %s", note.name, e)
 
@@ -318,10 +328,14 @@ class WinRxMonitor:
                 del self._pending[stem]
                 continue
             try:
-                state, detail = check_job(win_job_id)
+                if win_job_id.startswith(ringcentral.JOB_PREFIX):
+                    state, detail = ringcentral.check_job(
+                        self.config, win_job_id[len(ringcentral.JOB_PREFIX):])
+                else:
+                    state, detail = check_job(win_job_id)
             except Exception as e:
-                logger.warning("Status check for %s (Windows job %s) failed: %s",
-                               job.xml_path.name, win_job_id, e)
+                logger.warning("Status check for %s (%s) failed: %s",
+                               job.xml_path.name, _job_label(win_job_id), e)
                 continue
 
             if state not in (SENT, FAILED):
@@ -367,9 +381,16 @@ class WinRxMonitor:
                 break
             # Wait briefly so WinRx finishes writing both files
             time.sleep(1.5)
-            self._process(xml_path)
+            with _send_lock:
+                if xml_path.is_file():   # not already sent by the monitor this one replaced
+                    self._process(xml_path)
 
     def _process(self, xml_path: Path) -> None:
+        # If the files couldn't be moved to InProgress/, don't upload the same fax again
+        entry = self._pending.get(xml_path.stem)
+        if entry and entry[1].startswith(ringcentral.JOB_PREFIX):
+            return
+
         try:
             job = parse_job(xml_path)
         except Exception as e:
@@ -402,7 +423,7 @@ class WinRxMonitor:
             self._track(job, win_job_id, tiff)
             self._publish_move(job, IN_PROGRESS)
             if self.on_progress:
-                self.on_progress(job, "Sending", f"Queued in Windows Fax (job {win_job_id})")
+                self.on_progress(job, "Sending", f"Queued — {_job_label(win_job_id)}")
         else:
             self._finish_sent(job)
 
@@ -423,11 +444,36 @@ class WinRxMonitor:
             return False
 
     def _send(self, job: FaxJob) -> Optional[tuple[str, str]]:
-        """Send the job. Returns (windows_job_id, tiff_path) when Windows Fax is still
-        working on it, or None when the send already finished."""
+        """Send the job. Returns (job_id, tiff_path) when Windows Fax or RingCentral is
+        still working on it, or None when the send already finished."""
         method = getattr(self.config, "outbound_method", "SRFax")
 
-        if method in ("srfax", "SRFax"):
+        if method == "RingCentral/TELUS":
+            files = []
+            if job.coversheet:
+                from outbound.coverpage import generate_cover_page
+                files.append(generate_cover_page(
+                    to_name=job.name or job.fax_num,
+                    to_fax=job.fax_num,
+                    from_name=self.config.sender_name or self.config.company_name,
+                    company_name=self.config.company_name,
+                    company_address=self.config.company_address,
+                    company_phone=self.config.company_phone,
+                    company_fax=self.config.company_fax,
+                    re=job.subject,
+                    notes=job.note,
+                    total_pages=1 + (1 if job.doc_path else 0),
+                    logo_path=self.config.company_logo or None,
+                ))
+            if job.doc_path and job.doc_path.exists():
+                files.append(str(job.doc_path))
+
+            if not files:
+                raise ValueError("No document to send")
+
+            return ringcentral.JOB_PREFIX + ringcentral.send_fax(self.config, job.fax_num, files), ""
+
+        elif method in ("srfax", "SRFax"):
             from outbound.srfax import send_fax
 
             access_id = self.config.srfax_access_id

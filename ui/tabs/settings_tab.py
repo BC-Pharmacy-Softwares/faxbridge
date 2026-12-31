@@ -755,7 +755,7 @@ class SettingsTab(ctk.CTkFrame):
         self._vars["outbound_method"] = ctk.StringVar(value=display_val)
         ctk.CTkOptionMenu(
             f, variable=self._vars["outbound_method"],
-            values=["Printer", "SRFax", "Windows Fax", "VoIP"],
+            values=["Printer", "SRFax", "Windows Fax", "VoIP", "RingCentral/TELUS"],
             width=200,
             command=self._on_method_change,
         ).grid(row=0, column=1, padx=(0, 10), pady=7, sticky="w")
@@ -836,6 +836,42 @@ class SettingsTab(ctk.CTkFrame):
             command=self._check_voip_deps,
         ).grid(row=6, column=0, columnspan=3, padx=10, pady=(4, 10), sticky="w")
 
+        # ── RingCentral/TELUS sub-frame ──────────────────────────────────────
+        self._ringcentral_frame = rc = ctk.CTkFrame(f, fg_color="transparent")
+        rc.grid(row=1, column=0, columnspan=3, sticky="ew")
+        rc.grid_columnconfigure(1, weight=1)
+
+        def _hint(text: str, row: int) -> None:
+            ctk.CTkLabel(rc, text=text, font=("", 10), text_color="gray", anchor="w").grid(
+                row=row, column=1, columnspan=2, padx=(0, 10), sticky="w")
+
+        self._field(rc, "Client ID",     "ringcentral_client_id",     row=0)
+        self._field(rc, "Client Secret", "ringcentral_client_secret", row=1, password=True)
+        self._field(rc, "JWT",           "ringcentral_jwt",           row=2, password=True)
+        _hint("From developers.ringcentral.com, signed in as the user who owns the fax number", 3)
+
+        ctk.CTkLabel(rc, text="Receiving", width=170, anchor="w").grid(
+            row=4, column=0, padx=(10, 4), pady=7, sticky="w")
+        self._vars["ringcentral_receive"] = ctk.BooleanVar(value=self.config.ringcentral_receive)
+        ctk.CTkCheckBox(
+            rc, text="Download received faxes into the Inbound Fax Folder",
+            variable=self._vars["ringcentral_receive"],
+        ).grid(row=4, column=1, columnspan=2, padx=(0, 10), pady=7, sticky="w")
+        _hint("Turn on for one PC only, or faxes arrive twice. Stays on if you change Send Method.", 5)
+
+        test_row = ctk.CTkFrame(rc, fg_color="transparent")
+        test_row.grid(row=6, column=0, columnspan=3, padx=10, pady=(6, 10), sticky="w")
+        ctk.CTkButton(
+            test_row, text="Test Connection", width=140, height=30,
+            fg_color="#2563EB", hover_color="#1d4ed8",
+            font=("Segoe UI", 11),
+            command=self._test_ringcentral,
+        ).pack(side="left", padx=(0, 12))
+        self._rc_status_lbl = ctk.CTkLabel(
+            test_row, text="", font=("Segoe UI", 11), anchor="w",
+            wraplength=420, justify="left")
+        self._rc_status_lbl.pack(side="left")
+
         # Apply initial show/hide state
         self._on_method_change(display_val)
 
@@ -847,12 +883,37 @@ class SettingsTab(ctk.CTkFrame):
             "Windows Fax": self._winfax_frame,
             "SRFax":       self._srfax_frame,
             "VoIP":        self._voip_frame,
+            "RingCentral/TELUS": self._ringcentral_frame,
         }
         for method, frame in frames.items():
             if method == value:
                 frame.grid()
             else:
                 frame.grid_remove()
+
+    def _test_ringcentral(self) -> None:
+        """Sign in with the current field values (without saving first)."""
+        from dataclasses import replace
+
+        self._rc_status_lbl.configure(text="Signing in…", text_color=("gray50", "gray60"))
+        config = replace(self.config, **{
+            key: self._vars[key].get()
+            for key in ("ringcentral_client_id", "ringcentral_client_secret", "ringcentral_jwt")
+        })
+
+        def _show(text: str, color: str) -> None:
+            self.after(0, lambda: self._rc_status_lbl.configure(text=text, text_color=color))
+
+        def _run():
+            try:
+                from outbound.ringcentral import check_connection
+                check_connection(config)
+                _show("✓  Signed in — the fax inbox can be read", "#16A34A")
+            except Exception as e:
+                logger.warning("RingCentral test connection failed: %s", e)
+                _show(f"✗  {str(e)[:180]}", "#DC2626")
+
+        threading.Thread(target=_run, daemon=True).start()
 
     def _check_voip_deps(self) -> None:
         from tkinter import messagebox

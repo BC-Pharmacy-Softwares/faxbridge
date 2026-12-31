@@ -1,8 +1,16 @@
 import os
 from pathlib import Path
 
+import pytest
+
 from inbound import watcher as w
 from inbound.copier import FaxCopier
+
+
+@pytest.fixture(autouse=True)
+def tiny_faxes(monkeypatch):
+    # The sample files here are a few bytes, below the real minimum fax size
+    monkeypatch.setattr("inbound.copier.MIN_FAX_BYTES", 1)
 
 
 class Clock:

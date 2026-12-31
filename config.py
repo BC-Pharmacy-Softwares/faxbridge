@@ -16,8 +16,15 @@ class Config:
     auto_copy_inbound: bool = True
 
     # Outbound
-    outbound_method: str = "Printer"       # "Printer" | "SRFax" | "Windows Fax" | "VoIP"
+    outbound_method: str = "Printer"       # "Printer" | "SRFax" | "Windows Fax" | "VoIP" | "RingCentral/TELUS"
     printer_name: str = ""
+
+    # RingCentral / TELUS Business Connect (JWT sign-in)
+    ringcentral_client_id:     str = ""
+    ringcentral_client_secret: str = ""
+    ringcentral_jwt:           str = ""
+    ringcentral_server:        str = "https://platform.ringcentral.com"
+    ringcentral_receive:       bool = False   # download received faxes into the Inbound Fax Folder
 
     # SRFax (leave blank to use credentials from WinRx SRFAX table)
     srfax_access_id:  str = ""

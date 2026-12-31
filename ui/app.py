@@ -51,6 +51,7 @@ class FaxBridgeApp(ctk.CTk):
         self._winrx_monitor: WinRxMonitor | None = None
         self._sender = self._make_sender()
         self._status_poller: StatusPoller | None = None
+        self._ringcentral_inbox = None
 
         self._build()
 
@@ -72,6 +73,9 @@ class FaxBridgeApp(ctk.CTk):
         # Start SRFax status poller
         if config.outbound_method in ("srfax", "SRFax"):
             self.after(1000, self._start_status_poller)
+
+        # Start downloading RingCentral faxes, if turned on
+        self.after(1200, self._sync_ringcentral_inbox)
 
         # Check for updates after 3 s (non-blocking)
         self.after(3000, self._check_update)
@@ -154,6 +158,16 @@ class FaxBridgeApp(ctk.CTk):
             self.config,
         )
         self.fax_inbox_tab.pack(fill="both", expand=True)
+
+        # Warning shown only while RingCentral faxes can't be downloaded (packed on demand)
+        self._rc_bar = ctk.CTkFrame(self.pages["WinRx Inbound"], corner_radius=8,
+                                    fg_color=("#FEE2E2", "#4C1D1D"))
+        ctk.CTkButton(self._rc_bar, text="Open settings", width=110, height=28,
+                      command=self._open_fax_settings).pack(side="right", padx=10)
+        self._rc_lbl = ctk.CTkLabel(
+            self._rc_bar, text="", anchor="w", justify="left", wraplength=460,
+            font=("Segoe UI", 12, "bold"), text_color=("#991B1B", "#FECACA"))
+        self._rc_lbl.pack(side="left", padx=14, pady=8)
 
         self.winrx_tab = WinRxTab(
             self.pages["WinRx Outgoing"],
@@ -372,6 +386,9 @@ class FaxBridgeApp(ctk.CTk):
         if self.config.outbound_method in ("voip", "VoIP"):
             from outbound.voip import VoIPFaxSender
             return VoIPFaxSender(self.config)
+        if self.config.outbound_method == "RingCentral/TELUS":
+            from outbound.ringcentral import RingCentralSender
+            return RingCentralSender(self.config)
         # "Printer" and legacy "brother"/"winfax" values all use the printer sender
         from outbound.winfax import WinFaxSender
         return WinFaxSender(self.config)
@@ -385,6 +402,38 @@ class FaxBridgeApp(ctk.CTk):
                 0, self.send_log_tab.update_srfax_status, sid, st),
         )
         self._status_poller.start()
+
+    def _sync_ringcentral_inbox(self) -> None:
+        """Start or stop downloading RingCentral faxes to match the settings."""
+        if self._ringcentral_inbox:
+            self._ringcentral_inbox.stop()
+            self._ringcentral_inbox = None
+        self._show_ringcentral_problem("")
+        if not self.config.ringcentral_receive:
+            return
+        from inbound.ringcentral_inbox import RingCentralInbox
+        self._ringcentral_inbox = RingCentralInbox(
+            self.config,
+            DATA_DIR,
+            on_problem=lambda msg: self.after(0, self._show_ringcentral_problem, msg),
+        )
+        self._ringcentral_inbox.start()
+
+    def _show_ringcentral_problem(self, problem: str) -> None:
+        """Warn while received faxes can't be downloaded; an empty problem clears it."""
+        if not problem:
+            self._rc_bar.pack_forget()
+            return
+        if not self._rc_bar.winfo_manager():   # log each outage once
+            self.inbound_tab.add_log("RingCentral", "", "Error", problem)
+        self._rc_lbl.configure(
+            text=f"Faxes from RingCentral are not arriving: {problem[:200]}\n"
+                 "Check the TELUS app for new faxes.")
+        self._rc_bar.pack(fill="x", padx=14, pady=(10, 0), before=self.fax_inbox_tab)
+
+    def _open_fax_settings(self) -> None:
+        self.show_page("Settings")
+        self.settings_tab.pages.set("Outbound")
 
     def _auto_ocr(self, file_path: str) -> None:
         """Run OCR on a newly received fax and open the eRx review dialog.
@@ -427,6 +476,7 @@ class FaxBridgeApp(ctk.CTk):
         elif self._status_poller:
             self._status_poller.stop()
             self._status_poller = None
+        self._sync_ringcentral_inbox()
 
     # ── Update check ─────────────────────────────────────────────────────────
 

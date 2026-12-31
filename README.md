@@ -7,7 +7,7 @@ Built by [PharmAid](https://pharmaid.ca) · [Releases](https://github.com/BC-Pha
 
 ## What it does
 
-FaxBridge sits between your fax source (fax copier, Windows Fax modem, SRFax cloud, VoIP) and WinRx, handling both directions automatically:
+FaxBridge sits between your fax source (fax copier, Windows Fax modem, SRFax cloud, VoIP, RingCentral/TELUS) and WinRx, handling both directions automatically:
 
 | Direction | Flow |
 |-----------|------|
@@ -99,6 +99,7 @@ With **Windows Fax**, the job waits in `InProgress\` while Windows dials and ret
 | **Windows Fax** | A fax modem on this PC using Windows Fax Service | **Modem Device** (use **Detect…**), **Dial Prefix** |
 | **SRFax** | Cloud fax via srfax.com | Access ID, Password, Caller ID. Leave blank to read them from WinRx's SRFax settings. |
 | **VoIP** | SIP fax (T.30 over G.711) through a provider such as VoIP.ms | SIP server, port, username, password, from number. Use **Check Dependencies**. |
+| **RingCentral/TELUS** | TELUS Business Connect or RingCentral | Client ID, Client Secret, JWT. See [below](#ringcentral--telus-business-connect). |
 
 **Dial Prefix (Windows Fax):** digits dialled before every fax number. Choose to match your phone line:
 
@@ -108,6 +109,24 @@ With **Windows Fax**, the job waits in `InProgress\` while Windows dials and ret
 | **1** | Long distance needs a leading 1 |
 | **9** | You must dial 9 for an outside line |
 | **9,1** | Outside line, then long distance |
+
+#### RingCentral / TELUS Business Connect
+
+FaxBridge sends and receives through the RingCentral API. Get the three keys once, signed in as **the user whose extension owns the fax number**:
+
+1. Sign in at [developers.ringcentral.com](https://developers.ringcentral.com) and choose **Apps → Create App → REST API App**.
+2. Choose **JWT auth flow**, add the scopes **Faxes** and **ReadMessages**, keep the app **Private**, and create it. Copy the **Client ID** and **Client Secret**.
+3. Click your name → **Credentials → Create JWT**, limit it to that Client ID, and copy the JWT.
+
+If **Create App** is greyed out, ask TELUS to enable developer access.
+
+In FaxBridge, open **Settings → Outbound**, set **Send Method** to **RingCentral/TELUS**, paste the three keys and click **Test Connection**. Faxes are sent from the number set in that user's outbound fax settings in the TELUS / RingCentral portal.
+
+**Receiving:** tick **Download received faxes into the Inbound Fax Folder**, and keep that folder set and **watching** (see [Inbound faxes](#2-inbound-faxes)). FaxBridge checks every minute. The first time, it also fetches faxes from the previous 24 hours. Turn this on for **one PC only**, or each fax arrives twice. Nothing is deleted or marked as read at RingCentral. If faxes can't be downloaded, a red warning appears on **WinRx Inbound**.
+
+WinRx jobs stay **Send in Progress** until RingCentral reports Sent or Failed. If an upload times out, the job is marked Failed: check the sent faxes in the TELUS app before clicking **Retry**, because it may have gone through.
+
+The keys are stored unencrypted in `config.json`. Anyone who copies them can read your faxes, so if that file or PC is exposed, delete the JWT in the developer console and create a new one.
 
 ### 5. Company details (cover page)
 
@@ -186,7 +205,7 @@ FaxBridge is designed for BC community pharmacies and built to comply with the *
 | **Fax files** | Copied between local and network folders only |
 | **OCR text and prescription fields** | Extracted and parsed on the local CPU; no cloud AI |
 | **Training data** | `%APPDATA%\FaxBridge\training\`, local only |
-| **Outgoing fax documents** | Sent through the method you choose. With **SRFax** or **VoIP**, documents go to that provider, as they would with any cloud or VoIP fax service. Printer and Windows Fax send over your own phone line. |
+| **Outgoing fax documents** | Sent through the method you choose. With **SRFax**, **VoIP** or **RingCentral/TELUS**, documents go to that provider, as they would with any cloud or VoIP fax service. Printer and Windows Fax send over your own phone line. |
 
 The only other network request is the startup **version check** to the GitHub releases API, which contains no patient data.
 
